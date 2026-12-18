@@ -1,0 +1,1117 @@
+"""Collaudo con casi calcolati a mano. Si lancia con: python -m unittest discover tests"""
+
+import io
+import json
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import closing, redirect_stderr, redirect_stdout
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "skills" / "gestionale" / "scripts"))
+
+import gestionale  # noqa: E402
+from core import (  # noqa: E402
+    analysis,
+    attribution,
+    automation,
+    branding,
+    pricing,
+    product,
+    storage,
+)
+from core import hours as hr  # noqa: E402
+from core.adapters import (  # noqa: E402
+    _chat_export,
+    claude_code,
+    codex,
+    copilot,
+    gemini_cli,
+    kimi_code,
+    opencode,
+    qwen_code,
+)
+from core.adapters.base import MINUTE, build_turns, normalize_path, to_ms  # noqa: E402
+
+HUMAN = "human"
+ACTIVITY = "activity"
+AUTOMATIC = "automatic"
+
+
+def at(hour, minute=0, day=10):
+    """Istante locale: i test valgono in qualsiasi fuso orario."""
+    return int(datetime(2026, 11, day, hour, minute).timestamp() * 1000)
+
+
+def iso(hour, minute=0, second=0, day=10):
+    moment = datetime(2026, 11, day, hour, minute, second).astimezone(timezone.utc)
+    return moment.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def config(**changes):
+    result = json.loads(json.dumps(storage.DEFAULT_CONFIG))
+    result.update({"arrotonda_min": 0, "tariffa": 50.0})
+    result.update(changes)
+    return result
+
+
+def entries():
+    return json.loads(json.dumps(storage.DEFAULT_ENTRIES))
+
+
+def session(project, events, tool="Claude Code"):
+    folder = f"/lavori/clienti/{project}"
+    return {
+        "strumento": tool,
+        "cartella": folder,
+        "radice": folder,
+        "titolo": "",
+        "prima_richiesta": "",
+        "turni": build_turns(events),
+    }
+
+
+def days_of(sessions, settings=None, manual=None):
+    store = {"sessioni": sessions}
+    return hr.build_days(store, manual or entries(), settings or config())
+
+
+def minutes(days, project=None):
+    return round(sum(item.total_ms for item in days if project in (None, item.project)) / MINUTE, 3)
+
+
+class Presence(unittest.TestCase):
+    def test_single_request(self):
+        # 2 min per scrivere + 5 di risposta + 2 per leggere
+        events = [(at(10), HUMAN, "", 0), (at(10, 5), ACTIVITY, "", 0)]
+        self.assertEqual(minutes(days_of({"a": session("CAP", events)})), 9)
+
+    def test_short_pause_counts_and_long_pause_does_not(self):
+        events = [
+            (at(10), HUMAN, "", 0),
+            (at(10, 5), ACTIVITY, "", 0),
+            (at(10, 15), HUMAN, "", 0),  # 10 min di lettura e prova: contano
+            (at(10, 18), ACTIVITY, "", 0),
+            (at(12), HUMAN, "", 0),  # 102 min di pausa: non contano
+            (at(12, 1), ACTIVITY, "", 0),
+        ]
+        # 2 + 18 + 2 e poi 2 + 1 + 2
+        self.assertEqual(minutes(days_of({"a": session("CAP", events)})), 27)
+
+    def test_machine_running_alone_is_not_human_time(self):
+        events = [(at(10), HUMAN, "", 0)]
+        for minute in range(5, 65, 5):
+            events.append((at(10) + minute * MINUTE, ACTIVITY, "", 0))
+        days = days_of({"a": session("CAP", events)})
+        self.assertEqual(minutes(days), 12)  # 2 per scrivere + 10 di presidio
+        self.assertEqual(days[0].machine_ms / MINUTE, 50)
+
+    def test_waiting_for_a_permission_is_not_machine_time(self):
+        events = [(at(10), HUMAN, "", 0), (at(10, 1), ACTIVITY, "", 0), (at(13), ACTIVITY, "", 0)]
+        turn = build_turns(events)[0]
+        self.assertEqual(turn[2], MINUTE)
+
+    def test_automatic_session_has_no_human_time(self):
+        events = [(at(3), AUTOMATIC, "", 0), (at(3, 8), ACTIVITY, "", 0)]
+        days = days_of({"a": session("CAP", events)})
+        self.assertEqual(minutes(days), 0)
+        self.assertEqual(days[0].prompts, 0)
+        self.assertEqual(days[0].machine_ms / MINUTE, 8)
+
+    def test_parallel_sessions_share_the_clock(self):
+        events = [(at(10), HUMAN, "", 0), (at(10, 6), ACTIVITY, "", 0)]
+        days = days_of({"a": session("CAP", events), "b": session("Muro", events, "Codex")})
+        self.assertEqual(minutes(days), 10)
+        self.assertEqual(minutes(days, "CAP"), 5)
+        self.assertEqual(minutes(days, "Muro"), 5)
+
+    def test_parallel_sessions_on_one_project_do_not_double(self):
+        events = [(at(10), HUMAN, "", 0), (at(10, 6), ACTIVITY, "", 0)]
+        later = [(at(10, 3), HUMAN, "", 0), (at(10, 9), ACTIVITY, "", 0)]
+        days = days_of({"a": session("CAP", events), "b": session("CAP", later)})
+        self.assertEqual(minutes(days), 13)  # dalle 9:58 alle 10:11
+
+    def test_midnight_splits_the_day(self):
+        events = [(at(23, 58), HUMAN, "", 0), (at(23, 58) + 4 * MINUTE, ACTIVITY, "", 0)]
+        days = days_of({"a": session("CAP", events)})
+        self.assertEqual([(item.day.day, item.total_ms / MINUTE) for item in days], [(10, 4), (11, 4)])
+
+    def test_resumed_copy_counts_once(self):
+        events = [(at(10), HUMAN, "", 0), (at(10, 5), ACTIVITY, "", 0)]
+        days = days_of({"a": session("CAP", events), "copia": session("CAP", events)})
+        self.assertEqual(minutes(days), 9)
+        self.assertEqual(sum(item.prompts for item in days), 1)
+
+    def test_rounding(self):
+        quarter = config(arrotonda_min=15)
+        self.assertEqual(hr.round_hours(52 * MINUTE, quarter), 0.75)
+        self.assertEqual(hr.round_hours(53 * MINUTE, quarter), 1.0)
+        self.assertEqual(hr.round_hours(5 * MINUTE, quarter), 0.0)
+
+
+class Projects(unittest.TestCase):
+    def test_windows_folders(self):
+        settings = config(progetti={"CAP Ponte": {"cartelle": ["C:\\Lavori\\CAP"]}})
+        record = {"radice": "c:/lavori/cap", "cartella": "C:\\Lavori\\CAP\\src"}
+        self.assertEqual(attribution.project_of("x", record, settings, {}), "CAP Ponte")
+        other = {"radice": "C:\\Lavori\\CAPANNONE", "cartella": "C:\\Lavori\\CAPANNONE"}
+        self.assertEqual(attribution.project_of("x", other, settings, {}), "CAPANNONE")
+
+    def test_home_folder_is_not_a_project(self):
+        for folder in ("C:\\Users\\mario", "/home/mario", "C:\\", ""):
+            record = {"radice": folder, "cartella": folder}
+            self.assertEqual(attribution.project_of("x", record, config(), {}), attribution.UNASSIGNED)
+
+    def test_keyword_and_override(self):
+        settings = config(progetti={"Ponte Esempio": {"parole": ["esempio"]}})
+        record = {"titolo": "Soletta ponte esempio"}
+        self.assertEqual(attribution.project_of("x", record, settings, {}), "Ponte Esempio")
+        self.assertEqual(attribution.project_of("x", record, settings, {"x": {"progetto": "Altro"}}), "Altro")
+
+    def test_normalize_path(self):
+        self.assertEqual(normalize_path("C:\\Lavori\\CAP\\"), "c:/lavori/cap")
+
+
+def item(name, **changes):
+    return product.clean_item({"nome": name, **changes})
+
+
+class Prices(unittest.TestCase):
+    def manual(self, *rows):
+        """Ore a mano: (ore, tipo, giorno, revisione)."""
+        manual = entries()
+        for hours, kind, day, revision in rows:
+            manual["ore"].append(
+                {"data": f"2026-11-{day}", "progetto": "CAP", "ore": hours, "tipo": kind, "revisione": revision, "nota": ""}
+            )
+        return manual
+
+    def statement(self, manual, settings):
+        return pricing.statement(days_of({}, settings, manual), manual, settings, "CAP", None, None)
+
+    def test_three_criteria(self):
+        manual = self.manual((10, "lavoro", 10, 0), (2, "extra", 11, 0))
+        manual["prodotti"]["CAP"] = {"consegne": [item("Calcolo", prezzo=900), item("Tavole", quantita=3, prezzo=200)]}
+        totals = {}
+        for criterion in pricing.CRITERIA:
+            settings = config(progetti={"CAP": {"criterio": criterion}})
+            totals[criterion] = self.statement(manual, settings)["totale"]
+        # 12 ore × 50; 900 + 600; 1500 + 2 ore × 50
+        self.assertEqual(totals, {"ore": 600, "prodotto": 1500, "entrambi": 1600})
+
+    def test_advice_compares_every_criterion(self):
+        manual = self.manual((10, "lavoro", 10, 0), (2, "extra", 11, 0))
+        manual["prodotti"]["CAP"] = {"consegne": [item("Calcolo", prezzo=1500)], "beneficio_annuo": 9600}
+        settings = config(progetti={"CAP": {"criterio": "entrambi"}})
+        result = pricing.advice(days_of({}, settings, manual), manual, settings, "CAP")
+        self.assertEqual((result["secondo_le_ore"], result["secondo_il_prodotto"], result["entrambi"]), (600, 1500, 1600))
+        self.assertEqual(result["proposto"], 1600)
+        self.assertEqual(result["soglia_interna"], 600)
+        self.assertEqual(result["mesi_di_rientro"], 2)
+        self.assertAlmostEqual(result["resa_oraria"], 1600 / 12)
+
+    def test_product_without_prices_is_not_zero(self):
+        manual = self.manual((10, "lavoro", 10, 0))
+        manual["prodotti"]["CAP"] = {"consegne": [item("Calcolo")]}
+        settings = config(progetti={"CAP": {"criterio": "prodotto"}})
+        result = pricing.advice(days_of({}, settings, manual), manual, settings, "CAP")
+        self.assertIsNone(result["proposto"])
+        self.assertEqual(result["valutazione"]["senza_prezzo"], ["Calcolo"])
+
+    def test_valuation(self):
+        card = product.clean(
+            {
+                "consegne": [
+                    {"nome": "Relazione", "prezzo": 500},
+                    {"nome": "Tavole", "quantita": 2, "um": "tavole", "ore_riferimento": 3},
+                ],
+                "adeguamenti": [{"motivo": "Urgenza", "percentuale": 10}, {"motivo": "Cliente abituale", "percentuale": -5}],
+            }
+        )
+        value = product.valuation(card, 50)
+        self.assertEqual(value["subtotale"], 800)  # 500 + 2 × 3 h × 50
+        self.assertEqual(value["totale"], 840)  # +80 −40
+
+    def test_agreed_price_is_spread_on_deliverables(self):
+        rows = product.valuation(product.clean({"consegne": [{"nome": "A", "prezzo": 100}, {"nome": "B", "prezzo": 200}]}), 50)
+        amounts = product.spread(rows["consegne"], 1000)
+        self.assertEqual(amounts, [333.33, 666.67])
+        self.assertEqual(sum(amounts), 1000)
+
+    def test_card_errors_are_explained(self):
+        for wrong in (
+            {"consegna": []},
+            {"consegne": [{"titolo": "x"}]},
+            {"consegne": [{"nome": "x", "prezzo": "mille"}]},
+            {"consegne": [{"nome": "x", "stato": "fatta"}]},
+            {"consegne": [{"nome": "x"}, {"nome": "X"}]},
+            {"adeguamenti": [{"motivo": "Urgenza"}]},
+        ):
+            with self.assertRaises(storage.GestionaleError):
+                product.clean(wrong)
+
+    def test_revisions_beyond_those_included(self):
+        manual = self.manual((10, "lavoro", 10, 0), (2, "revisione", 12, 1), (3, "revisione", 12, 2))
+        settings = config(progetti={"CAP": {"criterio": "prodotto", "prezzo": 1000, "revisioni_incluse": 1}})
+        result = self.statement(manual, settings)
+        self.assertEqual((result["extra_revisioni"], result["totale"]), (150, 1150))
+        manual["fatture"].append({"progetto": "CAP", "importo": 400, "fino_a": "2026-11-11"})
+        pending = pricing.to_invoice(days_of({}, settings, manual), manual, settings, "CAP")
+        self.assertEqual(pending["da_fatturare"], 750)
+
+    def test_hours_after_the_last_invoice(self):
+        manual = self.manual((10, "lavoro", 10, 0), (4, "lavoro", 20, 0))
+        manual["fatture"].append({"progetto": "CAP", "importo": 500, "fino_a": "2026-11-15"})
+        pending = pricing.to_invoice(days_of({}, config(), manual), manual, config(), "CAP")
+        self.assertEqual(pending["da_fatturare"], 200)
+
+    def test_fixes_are_logged_but_not_billed(self):
+        result = self.statement(self.manual((10, "correzione", 10, 0)), config())
+        self.assertEqual((result["totale"], result["ore_escluse"], result["ore_misurate"]), (0, 10, 10))
+
+    def test_subscription_is_shared_by_hours(self):
+        one = [(at(10), HUMAN, "", 0), (at(10, 5), ACTIVITY, "", 0)]
+        three = [(at(15), HUMAN, "", 0), (at(15, 8), ACTIVITY, "", 0), (at(15, 23), HUMAN, "", 0)]
+        # 9 minuti su CAP, 2 + 23 + 2 = 27 su Muro: un quarto e tre quarti
+        days = days_of({"a": session("CAP", one), "b": session("Muro", three)})
+        settings = config(abbonamenti_mensili=100.0)
+        if (date.today().year, date.today().month) == (2026, 11):
+            self.skipTest("il mese in corso si ripartisce in proporzione ai giorni")
+        self.assertEqual(pricing.ai_share(days, settings, "CAP", None, None), 25)
+        self.assertEqual(pricing.ai_share(days, settings, "Muro", None, None), 75)
+
+    def test_invoice_ordinary(self):
+        settings = config(regime="ordinario", cassa="Inarcassa")
+        lines = dict(pricing.invoice_lines(settings, {"ritenuta": True}, 5000, 0))
+        self.assertEqual(lines["Contributo integrativo Inarcassa 4%"], 200)
+        self.assertEqual(lines["Totale fattura"], 6344)
+        self.assertEqual(lines["Netto a pagare"], 5344)
+
+    def test_invoice_expenses_have_no_withholding(self):
+        settings = config(regime="ordinario", cassa="Inarcassa")
+        lines = dict(pricing.invoice_lines(settings, {"ritenuta": True}, 1000, 100))
+        self.assertEqual(lines["Imponibile IVA"], 1144)
+        self.assertEqual(lines["Ritenuta d'acconto 20%"], -200)
+        self.assertEqual(lines["Netto a pagare"], 1195.68)
+
+    def test_invoice_other_funds(self):
+        settings = config(regime="ordinario", cassa="Cassa Geometri", aliquota_cassa=0.05)
+        lines = dict(pricing.invoice_lines(settings, {"ritenuta": False}, 1000, 0))
+        self.assertEqual(lines["Contributo integrativo Cassa Geometri 5%"], 50)
+        self.assertEqual(lines["Netto a pagare"], 1281)
+
+    def test_invoice_inps(self):
+        settings = config(regime="ordinario", cassa="inps")
+        lines = dict(pricing.invoice_lines(settings, {"ritenuta": True}, 1000, 0))
+        self.assertEqual(lines["Ritenuta d'acconto 20%"], -208)
+        self.assertEqual(lines["Netto a pagare"], 1060.8)
+
+    def test_invoice_flat_rate(self):
+        settings = config(regime="forfettario", cassa="Inarcassa")
+        lines = dict(pricing.invoice_lines(settings, {"ritenuta": True}, 1500, 0))
+        self.assertEqual(lines["Netto a pagare"], 1562)
+        small = dict(pricing.invoice_lines(settings, {"ritenuta": True}, 50, 0))
+        self.assertNotIn("Imposta di bollo", small)
+
+
+def turn(minute, text="", files=(), branch="", hour=10):
+    """Una richiesta con la risposta un minuto dopo, e gli indizi che lascia."""
+    start = at(hour, minute)
+    hints = {key: value for key, value in (("t", text), ("f", list(files)), ("r", branch)) if value}
+    return [start, start + MINUTE, MINUTE, 0, 1, hints]
+
+
+def work(project, *turns, tool="Claude Code", title=""):
+    folder = f"/lavori/clienti/{project}" if project else "/home/mario"
+    return {"strumento": tool, "cartella": folder, "radice": folder, "titolo": title, "prima_richiesta": "", "turni": list(turns)}
+
+
+class Activities(unittest.TestCase):
+    """Più attività nella stessa sessione, riconosciute richiesta per richiesta."""
+
+    def areas(self, *turns, title=""):
+        return attribution.infer(work("Sito", *turns, title=title))
+
+    def test_files_tell_the_activity(self):
+        base = "/lavori/clienti/Sito"
+        found = self.areas(
+            turn(0, files=[f"{base}/src/contatti/form.py"]),
+            turn(5),  # senza indizi: segue la precedente
+            turn(10, files=[f"{base}/carrello.py", f"{base}/tests/test_carrello.py", f"{base}/README.md"]),
+        )
+        self.assertEqual(found, ["Contatti", "Contatti", "Carrello"])
+
+    def test_first_request_follows_the_next_one(self):
+        self.assertEqual(self.areas(turn(0, "ciao"), turn(5, files=["relazione_calcolo.md"])), ["Relazione calcolo"] * 2)
+
+    def test_branch_and_ticket(self):
+        self.assertEqual(self.areas(turn(0, branch="funzione/pagina-contatti")), ["Pagina contatti"])
+        self.assertEqual(self.areas(turn(0, "sistema il #42", branch="main")), ["Richiesta #42"])
+        self.assertEqual(self.areas(turn(0, "verifica secondo UNI-11104"), title="Muro"), ["Muro"])
+        self.assertEqual(self.areas(turn(0, branch="a1b2c3d4e5")), [attribution.GENERIC])
+
+    def test_files_outside_the_project_say_nothing(self):
+        self.assertEqual(self.areas(turn(0, files=["/tmp/prova.py"])), [attribution.GENERIC])
+
+    def test_hours_are_split_between_activities(self):
+        base = "/lavori/clienti/Sito"
+        record = work("Sito", turn(0, files=[f"{base}/contatti.py"]), turn(40, files=[f"{base}/carrello.py"]))
+        days = days_of({"a": record})
+        rows = {row["nome"]: round(row["ore"] * 60) for row in hr.activity_totals(days, "Sito")}
+        self.assertEqual(rows, {"Contatti": 5, "Carrello": 5})
+        self.assertEqual(minutes(days), 10)
+
+    def test_activities_always_add_up_to_the_project(self):
+        base = "/lavori/clienti/Sito"
+        turns = [turn(minute, files=[f"{base}/{name}.py"]) for minute, name in ((0, "a1x"), (4, "b1x"), (9, "a1x"), (30, "c1x"))]
+        other = work("Sito", turn(2, files=[f"{base}/d1x.py"]), tool="Codex")
+        days = days_of({"a": work("Sito", *turns), "b": other})
+        total = sum(row["ore"] for row in hr.activity_totals(days, "Sito"))
+        self.assertAlmostEqual(total * 60, minutes(days), places=2)
+
+    def test_choices_of_the_user_win(self):
+        record = work("Sito", turn(0, files=["contatti.py"]), turn(5, files=["contatti.py"]))
+        manual = entries()
+        manual["attribuzioni"]["a"] = {str(record["turni"][0][0]): {"a": "Modulo", "o": attribution.AUTO}}
+        found = attribution.attribute("a", record, config(), manual)
+        self.assertEqual([row[1] for row in found], ["Modulo", "Contatti"])
+        manual["alias"]["Sito"] = {"modulo": {"a": "Pagina contatti"}, "contatti": {"a": "Contatti", "c": "Altro"}}
+        found = attribution.attribute("a", record, config(), manual)
+        self.assertEqual([row[:2] for row in found], [("Sito", "Pagina contatti"), ("Altro", "Contatti")])
+        manual["sessioni"]["a"] = {"attivita": "Assistenza"}
+        self.assertEqual([row[1] for row in attribution.attribute("a", record, config(), manual)], ["Assistenza"] * 2)
+
+    def test_circular_renames_do_not_hang(self):
+        manual = entries()
+        manual["alias"]["Sito"] = {"a": {"a": "b"}, "b": {"a": "a"}}
+        self.assertIn(attribution.follow_alias(manual, "Sito", "a")[1], ("a", "b"))
+
+
+class Analysis(unittest.TestCase):
+    """Il modello propone; il codice decide cosa accettare."""
+
+    def setUp(self):
+        self.store = {
+            "sessioni": {
+                "a": work("Muro", turn(0, "scrivi la relazione, è per l'impresa Verdi entro il 20"), turn(5, "correggi la tabella")),
+                "b": work("", turn(0, "bozza del volantino", hour=15)),
+            }
+        }
+        self.entries = entries()
+        self.batch = analysis.pending(self.store, self.entries, config())
+
+    def answer(self, **changes):
+        result = {
+            "richieste": [{"id": 1, "attivita": "Relazione"}, {"id": 2, "attivita": "Relazione"}],
+            "attivita": [{"commessa": "Muro", "nome": "Relazione", "descrizione": "Pronta per il deposito", "stato": "pronta"}],
+            "giornate": [{"commessa": "Muro", "data": "2026-11-10", "testo": "Stesura della relazione"}],
+            "proposte": [{"commessa": "Muro", "tipo": "cliente", "valore": "Impresa Verdi", "perche": "per l'impresa Verdi"}],
+        }
+        result.update(changes)
+        return result
+
+    def test_a_good_answer_fills_everything(self):
+        self.assertEqual([item["commessa"] for item in self.batch], ["Muro", "Muro", None])
+        answer = self.answer()
+        answer["richieste"].append({"id": 3, "attivita": "Volantino", "commessa": "Sagra"})
+        counts = analysis.apply_answer(self.entries, self.batch, answer)
+        self.assertEqual(counts, {"richieste": 3, "attivita": 1, "proposte": 1})
+        self.assertEqual(analysis.pending(self.store, self.entries, config()), [])
+        days = days_of(self.store["sessioni"], manual=self.entries)
+        self.assertEqual({(day.project, name) for day in days for name in day.activities}, {("Muro", "Relazione"), ("Sagra", "Volantino")})
+        card = product.load(self.entries, "Muro")["consegne"][0]
+        self.assertEqual((card["stato"], card["origine"], card["prezzo"]), ("pronta", "auto", None))
+
+    def test_nonsense_is_dropped(self):
+        answer = self.answer(
+            richieste=[{"id": 99, "attivita": "x"}, {"id": "1", "attivita": "x"}, {"id": 1}, "testo"],
+            attivita=[{"commessa": "Altra", "nome": "x"}, {"commessa": "Muro", "nome": "mai usata"}],
+            giornate=[{"commessa": "Muro", "data": "domani", "testo": "x"}, {"commessa": "Altra", "data": "2026-11-10", "testo": "x"}],
+            proposte=[
+                {"commessa": "Muro", "tipo": "cancella", "valore": "x"},
+                {"commessa": "Muro", "tipo": "spesa", "valore": "senza importo"},
+                {"commessa": "Muro", "tipo": "scadenza", "valore": "presto"},
+                {"commessa": "Altra", "tipo": "cliente", "valore": "x"},
+            ],
+        )
+        self.assertEqual(analysis.apply_answer(self.entries, self.batch, answer), {"richieste": 0, "attivita": 0, "proposte": 0})
+        self.assertEqual(self.entries["descrizioni_auto"], {})
+        for text in ("niente", "[1]", "{rotto}"):
+            with self.assertRaises(storage.GestionaleError):
+                analysis.parse_answer(text)
+
+    def test_the_model_never_overrides_or_delivers(self):
+        self.entries["prodotti"]["Muro"] = {"consegne": [item("Relazione", prezzo=900, dettaglio="Mia")]}
+        answer = self.answer(attivita=[{"commessa": "Muro", "nome": "Relazione", "descrizione": "Sua", "stato": "consegnata"}])
+        analysis.apply_answer(self.entries, self.batch, answer)
+        card = product.load(self.entries, "Muro")["consegne"][0]
+        self.assertEqual((card["dettaglio"], card["prezzo"], card["stato"]), ("Mia", 900, "da fare"))
+
+    def test_discarded_proposals_do_not_come_back(self):
+        analysis.apply_answer(self.entries, self.batch, self.answer())
+        self.entries["proposte"][0]["stato"] = "scartata"
+        self.assertEqual(analysis.apply_answer(self.entries, self.batch, self.answer())["proposte"], 0)
+
+    def test_confirm(self):
+        rows = [
+            {"tipo": "cliente", "valore": "Impresa Verdi"},
+            {"tipo": "scadenza", "data": "2026-11-20"},
+            {"tipo": "spesa", "valore": "64,40 Stampe", "data": "2026-11-11"},
+            {"tipo": "revisione", "valore": "Cambiare il paramento", "data": "2026-11-10"},
+            {"tipo": "consegnata", "valore": "relazione", "data": "2026-11-12"},
+        ]
+        answer = self.answer(proposte=[{"commessa": "Muro", **row} for row in rows])
+        analysis.apply_answer(self.entries, self.batch, answer)
+        settings = config()
+        for proposal in analysis.open_proposals(self.entries, settings):
+            analysis.confirm(proposal, self.entries, settings)
+        self.assertEqual(settings["progetti"]["Muro"], {"cliente": "Impresa Verdi", "scadenza": "2026-11-20"})
+        self.assertEqual((self.entries["spese"][0]["importo"], self.entries["spese"][0]["descrizione"]), (64.40, "Stampe"))
+        self.assertEqual([row["stato"] for row in product.load(self.entries, "Muro")["consegne"]], ["consegnata"])
+        days = days_of(self.store["sessioni"], settings, self.entries)
+        self.assertEqual([day.project for day in days if day.kind == "revisione"], ["Muro"])
+        self.assertEqual(analysis.open_proposals(self.entries, settings), [])
+
+    def test_what_the_user_already_wrote_is_not_asked(self):
+        analysis.apply_answer(self.entries, self.batch, self.answer())
+        self.assertEqual(len(analysis.open_proposals(self.entries, config())), 1)
+        known = config(progetti={"Muro": {"cliente": "Impresa Verdi S.r.l."}})
+        self.assertEqual(analysis.open_proposals(self.entries, known), [])
+
+    def test_expenses(self):
+        self.assertEqual(analysis.parse_expense("1.200 euro Prove di carico"), (1200, "Prove di carico"))
+        self.assertEqual(analysis.parse_expense("€ 64,40"), (64.40, "Spesa"))
+        self.assertEqual(analysis.parse_expense("12.50 Marca da bollo"), (12.5, "Marca da bollo"))
+        self.assertIsNone(analysis.parse_expense("0 niente"))
+
+    def test_the_question_has_only_what_is_needed(self):
+        question = json.loads(analysis.build_question(self.batch, {"Muro": ["Verifica"]}))
+        self.assertEqual(question["attivita_note"], {"Muro": ["Verifica"]})
+        self.assertEqual(question["richieste"][1], {"id": 2, "commessa": "Muro", "data": "2026-11-10", "testo": "correggi la tabella"})
+
+    def test_environment_cannot_start_itself_again(self):
+        with mock.patch.dict(os.environ, {"CLAUDECODE": "1", "CLAUDE_CODE_SSE_PORT": "1", "CLAUDE_CODE_USE_BEDROCK": "1"}):
+            environment = analysis._environment()
+        self.assertNotIn("CLAUDECODE", environment)
+        self.assertNotIn("CLAUDE_CODE_SSE_PORT", environment)
+        self.assertEqual((environment["CLAUDE_CODE_USE_BEDROCK"], environment[analysis.GUARD]), ("1", "1"))
+        with mock.patch.dict(os.environ, {analysis.GUARD: "1"}):
+            self.assertTrue(automation.disabled())
+
+
+class Adapters(unittest.TestCase):
+    """Stessa struttura dei registri scritti da Claude Code 2.1.352, Codex 0.179.0 e Gemini CLI 0.74.1."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.folder = Path(self.temporary.name)
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def write(self, name, records):
+        path = self.folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(json.dumps(record, separators=(",", ":")) for record in records), encoding="utf-8")
+        return path
+
+    def test_claude_code(self):
+        common = {"isSidechain": False, "cwd": "/lavori/clienti/CAP", "entrypoint": "cli"}
+        human = {"origin": {"kind": "human"}, "promptSource": "typed"}
+        reply = {"id": "m1", "role": "assistant", "content": [], "usage": {"output_tokens": 7}}
+        result = [{"type": "tool_result", "content": "ok"}]
+        path = self.write(
+            "s1.jsonl",
+            [
+                {"type": "mode", "mode": "normal"},
+                {"type": "user", "timestamp": iso(10), "message": {"role": "user", "content": "verifica"}, **human, **common},
+                {"type": "assistant", "timestamp": iso(10, 1), "message": reply, **common},
+                {"type": "assistant", "timestamp": iso(10, 2), "message": reply, **common},
+                {"type": "user", "timestamp": iso(10, 3), "message": {"role": "user", "content": result}, "toolUseResult": {}, **common},
+                {"type": "user", "timestamp": iso(10, 3), "message": {"role": "user", "content": "x"}, **{**common, "isSidechain": True}},
+                {"type": "user", "timestamp": iso(10, 20), "message": {"role": "user", "content": "<task-notification>"}, **common},
+                {"type": "user", "timestamp": iso(10, 30), "message": {"role": "user", "content": "nota"}, "isMeta": True, **common},
+                {"type": "user", "timestamp": iso(11), "message": {"role": "user", "content": "senza origine"}, **common},
+                {"type": "ai-title", "aiTitle": "Verifica CAP"},
+            ],
+        )
+        record = claude_code.read_file(path)[0]
+        self.assertEqual([turn[4] for turn in record.turns], [1, 0, 1])
+        self.assertEqual(record.turns[0][3], 7)  # i token di una risposta su più righe contano una volta
+        self.assertEqual(record.title, "Verifica CAP")
+        self.assertEqual(record.cwd, "/lavori/clienti/CAP")
+
+    def test_claude_code_script(self):
+        path = self.write(
+            "s2.jsonl",
+            [
+                {
+                    "type": "user",
+                    "timestamp": iso(10),
+                    "message": {"role": "user", "content": "da script"},
+                    "promptSource": "sdk",
+                    "entrypoint": "sdk-cli",
+                    "cwd": "/lavori/clienti/CAP",
+                }
+            ],
+        )
+        self.assertEqual(claude_code.read_file(path)[0].turns[0][4], 0)
+
+    def codex_lines(self, originator="codex-tui", trigger="user"):
+        def event(when, payload):
+            return {"timestamp": when, "type": "event_msg", "payload": payload}
+
+        item = {"type": "UserMessage", "content": [{"type": "text", "text": "verifica"}]}
+        usage = {"last_token_usage": {"output_tokens": 9}}
+        return [
+            {
+                "timestamp": iso(10),
+                "type": "session_meta",
+                "payload": {"id": "cx1", "cwd": "/lavori/clienti/CAP", "originator": originator, "thread_source": "user"},
+            },
+            event(iso(10), {"type": "task_started", "turn_attribution": {"turn_trigger": trigger}}),
+            event(iso(10), {"type": "item_completed", "item": item}),
+            event(iso(10, 4), {"type": "token_count", "info": usage}),
+            event(iso(10, 5), {"type": "task_complete"}),
+        ]
+
+    def test_codex(self):
+        path = self.write("rollout-a.jsonl", self.codex_lines())
+        record = codex.read_file(path)[0]
+        self.assertEqual(record.id, "cx1")
+        self.assertEqual(record.turns, [[to_ms(iso(10)), to_ms(iso(10, 5)), 5 * MINUTE, 9, 1, {"t": "verifica"}]])
+        path = self.write("rollout-b.jsonl", self.codex_lines("codex_exec", "exec"))
+        self.assertEqual(codex.read_file(path)[0].turns[0][4], 0)
+
+    def test_codex_previous_format(self):
+        lines = self.codex_lines()
+        lines[2]["payload"] = {"type": "user_message", "message": "verifica"}
+        path = self.write("rollout-c.jsonl", lines)
+        self.assertEqual(codex.read_file(path)[0].turns[0][4], 1)
+
+    def test_gemini(self):
+        chat = [
+            {"sessionId": "g1", "startTime": iso(10), "kind": "main"},
+            {"id": "0", "timestamp": iso(9), "type": "user", "content": [{"text": "<session_context>"}]},
+            {"id": "1", "timestamp": iso(10), "type": "user", "content": [{"text": "verifica"}]},
+            {"id": "2", "timestamp": iso(10, 3), "type": "gemini", "content": "ok", "tokens": {"output": 4}},
+            {"$set": {"summary": "Verifica soletta"}},
+        ]
+        path = self.write("CAP/chats/session-x.jsonl", chat)
+        (self.folder / "CAP" / ".project_root").write_text("/lavori/clienti/CAP", encoding="utf-8")
+        record = gemini_cli.read_file(path)[0]
+        self.assertEqual((record.id, record.cwd, record.title), ("g1", "/lavori/clienti/CAP", "Verifica soletta"))
+        self.assertEqual(record.turns, [[to_ms(iso(10)), to_ms(iso(10, 3)), 3 * MINUTE, 4, 1, {"t": "verifica"}]])
+        (self.folder / "CAP" / "logs.json").write_text('[{"sessionId":"altra"}]', encoding="utf-8")
+        self.assertEqual(gemini_cli.read_file(path)[0].turns[0][4], 0)
+
+    def test_touched_files_are_hints(self):
+        common = {"cwd": "/lavori/sito", "gitBranch": "funzione/contatti"}
+        call = {"type": "tool_use", "name": "Edit", "input": {"file_path": "/lavori/sito/src/contatti/form.py"}}
+        path = self.write(
+            "s3.jsonl",
+            [
+                {"type": "user", "timestamp": iso(10), "message": {"role": "user", "content": "campo telefono"}, **common},
+                {"type": "assistant", "timestamp": iso(10, 1), "message": {"role": "assistant", "content": [call]}, **common},
+            ],
+        )
+        hints = claude_code.read_file(path)[0].turns[0][5]
+        self.assertEqual(hints, {"t": "campo telefono", "f": ["/lavori/sito/src/contatti/form.py"], "r": "funzione/contatti"})
+
+    def test_copilot(self):
+        def lines(system):
+            return [
+                {"type": "session.start", "timestamp": iso(10), "data": {"sessionId": "cp1", "context": {"cwd": "/lavori/CAP"}}},
+                {"type": "user.message", "timestamp": iso(10), "data": {"content": "verifica", "source": "user"}},
+                {"type": "system.message", "timestamp": iso(10), "data": {"content": system}},
+                {
+                    "type": "tool.execution_start",
+                    "timestamp": iso(10, 2),
+                    "data": {"toolName": "create", "arguments": {"path": "/lavori/CAP/trave.md"}},
+                },
+                {"type": "assistant.message", "timestamp": iso(10, 3), "data": {"outputTokens": 5}},
+            ]
+
+        record = copilot.read_file(self.write("cp1/events.jsonl", lines("You are Copilot.")))[0]
+        self.assertEqual((record.id, record.cwd, record.turns[0][2:5]), ("cp1", "/lavori/CAP", [3 * MINUTE, 5, 1]))
+        self.assertEqual(record.turns[0][5]["f"], ["/lavori/CAP/trave.md"])
+        script = copilot.read_file(self.write("cp2/events.jsonl", lines("You run in non-interactive mode.")))[0]
+        self.assertEqual(script.turns[0][4], 0)
+
+    def test_qwen(self):
+        def line(minute, kind, parts, **more):
+            return {
+                "sessionId": "q1",
+                "timestamp": iso(10, minute),
+                "type": kind,
+                "cwd": "/lavori/CAP",
+                "message": {"parts": parts},
+                **more,
+            }
+
+        call = {"functionCall": {"name": "write_file", "args": {"file_path": "/lavori/CAP/trave.md"}}}
+        path = self.write(
+            "chats/q1.jsonl",
+            [
+                line(0, "user", [{"text": "verifica"}], provenance="real_user"),
+                line(2, "assistant", [call], usageMetadata={"candidatesTokenCount": 6}),
+            ],
+        )
+        record = qwen_code.read_file(path)[0]
+        self.assertEqual((record.id, record.cwd, record.turns[0][3:5]), ("q1", "/lavori/CAP", [6, 1]))
+        self.assertEqual(record.turns[0][5]["f"], ["/lavori/CAP/trave.md"])
+
+    def test_kimi(self):
+        write = {"type": "tool.call", "name": "Write", "args": {"path": "/lavori/CAP/trave.md"}}
+        path = self.write(
+            "gruppo/k1/agents/main/wire.jsonl",
+            [
+                {"type": "turn.prompt", "time": at(10), "input": [{"type": "text", "text": "verifica"}], "origin": {"kind": "user"}},
+                {"type": "context.append_loop_event", "time": at(10, 2), "event": write},
+                {"type": "turn.ended", "time": at(10, 3)},
+            ],
+        )
+        (self.folder / "gruppo" / "k1" / "state.json").write_text('{"id":"k1","cwd":"/lavori/CAP"}', encoding="utf-8")
+        record = kimi_code.read_file(path)[0]
+        self.assertEqual((record.id, record.cwd, record.turns[0][2], record.turns[0][4]), ("k1", "/lavori/CAP", 3 * MINUTE, 1))
+        self.assertEqual(record.turns[0][5]["f"], ["/lavori/CAP/trave.md"])
+
+    def test_opencode(self):
+        path = self.folder / "opencode.db"
+        with closing(sqlite3.connect(path)) as database, database:
+            database.execute("create table session (id, directory, title, parent_id)")
+            database.execute("create table message (id, session_id, data)")
+            database.execute("create table part (message_id, session_id, time_created, time_updated, data)")
+            database.execute("insert into session values ('o1', '/lavori/CAP', 'Trave', null), ('o2', '/lavori/CAP', 'x', 'o1')")
+            database.execute("insert into message values ('m1', 'o1', ?), ('m2', 'o1', ?)", ('{"role":"user"}', '{"role":"assistant"}'))
+            parts = [
+                ("m1", at(10), at(10), {"type": "text", "text": "verifica"}),
+                ("m2", at(10, 1), at(10, 3), {"type": "patch", "files": ["/lavori/CAP/trave.md"]}),
+            ]
+            for message, created, updated, data in parts:
+                database.execute("insert into part values (?, 'o1', ?, ?, ?)", (message, created, updated, json.dumps(data)))
+        records = opencode.read_file(path)
+        self.assertEqual([record.id for record in records], ["o1"])  # l'agente secondario non si conta due volte
+        self.assertEqual((records[0].turns[0][2], records[0].turns[0][5]["f"]), (3 * MINUTE, ["/lavori/CAP/trave.md"]))
+
+    def test_chat_exports(self):
+        claude = [
+            {
+                "uuid": "c1",
+                "name": "Ponte Esempio",
+                "chat_messages": [
+                    {"sender": "human", "created_at": iso(10), "text": "ciao"},
+                    {"sender": "assistant", "created_at": iso(10, 1), "text": "ok"},
+                ],
+            }
+        ]
+        openai = [
+            {
+                "id": "o1",
+                "title": "Muro",
+                "mapping": {
+                    "a": {"message": None},
+                    "b": {"message": {"author": {"role": "user"}, "create_time": at(11) / 1000, "content": {"parts": ["x"]}}},
+                },
+            }
+        ]
+        path = self.folder / "conversations.json"
+        path.write_text(json.dumps(claude), encoding="utf-8")
+        self.assertEqual(_chat_export.read_export(path)[0].turns[0][:2], [to_ms(iso(10)), to_ms(iso(10, 1))])
+        path.write_text(json.dumps(openai), encoding="utf-8")
+        self.assertEqual(_chat_export.read_export(path)[0].turns[0][0], at(11))
+        path.write_text("[]", encoding="utf-8")
+        with self.assertRaises(storage.GestionaleError):
+            _chat_export.read_export(path)
+
+
+class CommandLine(unittest.TestCase):
+    """Giro completo dalla riga di comando, su una cartella utente finta."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        home = Path(self.temporary.name)
+        self.home = home
+        self.saved = dict(os.environ)
+        os.environ.update(
+            {
+                "HOME": str(home),
+                "USERPROFILE": str(home),
+                "GESTIONALE_HOME": str(home / "dati"),
+                "CLAUDE_CONFIG_DIR": str(home / ".claude"),
+                "CODEX_HOME": str(home / ".codex"),
+            }
+        )
+        os.environ.pop("CLAUDE_CODE_REMOTE", None)
+        os.environ.pop(analysis.GUARD, None)
+        self.log = home / ".claude" / "projects" / "p" / "s1.jsonl"
+        self.log.parent.mkdir(parents=True)
+        lines = []
+        for minute, kind in ((0, "user"), (5, "assistant"), (15, "user"), (25, "assistant"), (35, "user"), (45, "assistant")):
+            record = {
+                "type": kind,
+                "timestamp": iso(10, minute),
+                "cwd": "/lavori/clienti/CAP",
+                "message": {"role": kind, "content": "segreto del cliente"},
+            }
+            lines.append(json.dumps(record))
+        self.log.write_text("\n".join(lines), encoding="utf-8")
+
+    def tearDown(self):
+        os.environ.clear()
+        os.environ.update(self.saved)
+        self.temporary.cleanup()
+
+    def run_command(self, *arguments, code=0):
+        output = io.StringIO()
+        errors = io.StringIO()
+        with redirect_stdout(output), redirect_stderr(errors):
+            result = gestionale.main(list(arguments))
+        self.assertEqual(result, code, errors.getvalue())
+        return output.getvalue() + errors.getvalue()
+
+    def test_full_cycle(self):
+        self.run_command("imposta", "tariffa", "60")
+        self.run_command("commessa", "CAP", "--cliente", "Rossi & Figli")
+        summary = json.loads(self.run_command("riepilogo", "--json"))
+        # 2 + 45 + 2 = 49 minuti, arrotondati a 0,75 ore
+        self.assertAlmostEqual(summary["progetti"][0]["ore_misurate"], 49 / 60, places=3)
+        self.assertEqual(summary["progetti"][0]["ore_fatturabili"], 0.75)
+        self.run_command("registra", "cap", "1:30", "--data", "11/11/2026", "--nota", "Riunione")
+        self.run_command("spesa", "CAP", "80,50", "Prova di carico", "--data", "11/11/2026")
+        price = json.loads(self.run_command("prezzo", "CAP", "--json"))
+        self.assertEqual((price["proposto"], price["spese_da_addebitare"]), (2.25 * 60, 80.5))
+        output = self.run_command("rendiconto", "CAP")
+        document = next((self.home / "dati" / "documenti").glob("*.html")).read_text(encoding="utf-8")
+        self.assertIn("Rossi &amp; Figli", document)
+        self.assertIn("Riunione", document)
+        self.assertNotIn("segreto del cliente", document)
+        self.assertIn("10/11/2026", output)  # giornata senza descrizione segnalata
+        self.run_command("fatturato", "CAP", "215,50", code=1)
+        self.run_command("fatturato", "CAP", "215,50", "--fino-a", "30/11/2026", "--numero", "1/2026")
+        summary = json.loads(self.run_command("riepilogo", "--json"))
+        self.assertEqual(summary["progetti"][0]["da_fatturare"], 0)
+
+    def test_partial_name_goes_to_the_existing_project(self):
+        self.run_command("commessa", "Muro di sostegno")
+        self.assertIn("Muro di sostegno", self.run_command("registra", "muro", "2"))
+        self.assertIn("Non conosco", self.run_command("registra", "Capannone", "2", code=1))
+        self.run_command("commessa", "Passerella nord")
+        self.run_command("commessa", "Passerella sud")
+        self.assertIn("più commesse", self.run_command("spesa", "passerella", "10", "Prova", code=1))
+
+    def test_hours_survive_deleted_logs(self):
+        before = json.loads(self.run_command("riepilogo", "--json"))
+        self.log.unlink()
+        after = json.loads(self.run_command("riepilogo", "--json"))
+        self.assertEqual(before["progetti"][0]["ore_misurate"], after["progetti"][0]["ore_misurate"])
+        self.assertGreater(after["progetti"][0]["ore_misurate"], 0)
+
+    def test_revision_round_by_date(self):
+        self.run_command("commessa", "CAP", "--prezzo", "1000", "--revisioni-incluse", "0")
+        self.run_command("imposta", "tariffa", "100")
+        self.run_command("revisione", "CAP", "--data", "10/11/2026")
+        self.run_command("revisione", "CAP", "--chiudi", "--data", "10/11/2026")
+        summary = json.loads(self.run_command("riepilogo", "--json"))
+        self.assertEqual(summary["progetti"][0]["extra_revisioni"], 75)
+        self.assertEqual(summary["progetti"][0]["da_fatturare"], 1075)
+
+    def test_silent_collection_never_fails(self):
+        (self.home / "dati").mkdir()
+        (self.home / "dati" / "sessioni.json").write_text("{rotto", encoding="utf-8")
+        self.assertEqual(self.run_command("aggiorna", "--silenzioso"), "")
+        self.assertIn("danneggiato", self.run_command("riepilogo", code=1))
+
+    def test_generic_events(self):
+        stdin = sys.stdin
+        sys.stdin = io.StringIO('{"conversation_id":"abc","workspace_roots":["/lavori/clienti/Muro"]}')
+        try:
+            self.run_command("evento", "utente", "--strumento", "Cursor")
+        finally:
+            sys.stdin = stdin
+        self.assertIn("Cursor", self.run_command("sessioni"))
+        self.assertIn("Muro", self.run_command("sessioni"))
+
+    PIXEL = bytes.fromhex(
+        "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+        "1f15c4890000000d49444154789c6360000002000001e221bc330000000049454e44ae426082"
+    )
+
+    def documents(self, kind):
+        return [path.read_text(encoding="utf-8") for path in (self.home / "dati" / "documenti").glob(f"{kind}_*.html")]
+
+    def test_product_document_has_logo_and_no_hours(self):
+        logo = self.home / "marchio.dat"  # il tipo si riconosce dal contenuto, non dal nome
+        logo.write_bytes(self.PIXEL)
+        self.run_command("imposta", "logo", str(logo))
+        self.run_command("imposta", "studio", "Studio Esempio")
+        self.run_command("imposta", "tariffa", "60")
+        self.run_command("commessa", "CAP", "--criterio", "prodotto")
+        card = {
+            "descrizione": "Verifica della trave",
+            "consegne": [{"nome": "Relazione", "prezzo": 800, "motivo": "Responsabilità della firma"}],
+            "escluso": ["Direzione lavori"],
+        }
+        source = self.home / "scheda.json"
+        source.write_text(json.dumps(card), encoding="utf-8")
+        self.run_command("prodotto", "CAP", "--da", str(source))
+        self.run_command("consegna", "CAP", "Relazione", "--stato", "consegnata", "--data", "12/11/2026")
+        self.run_command("rendiconto", "CAP")
+        self.run_command("offerta", "CAP")
+        self.run_command("rendiconto", "CAP", "--interno")
+        for page in (*self.documents("rendiconto"), *self.documents("offerta")):
+            self.assertIn("data:image/png;base64,", page)
+            self.assertIn("Relazione", page)
+            self.assertIn("800,00", page)
+            for hidden in ("Giornate", "Totale ore", "Soglia", "Responsabilità della firma", "segreto"):
+                self.assertNotIn(hidden, page)
+        self.assertIn("Consegnata il 12/11/2026", self.documents("rendiconto")[0])
+        self.assertIn("Direzione lavori", self.documents("offerta")[0])
+        self.assertIn("Responsabilità della firma", self.documents("scheda")[0])
+
+    def test_offer_needs_a_price(self):
+        self.run_command("commessa", "CAP", "--criterio", "prodotto")
+        self.assertIn("Manca il prezzo", self.run_command("offerta", "CAP", code=1))
+        self.run_command("commessa", "CAP", "--criterio", "ore", "--tariffa", "40", "--ore-previste", "10")
+        self.assertIn("400,00", self.run_command("offerta", "CAP"))
+
+    def dashboard(self):
+        page = (self.home / "dati" / "cruscotto.html").read_text(encoding="utf-8")
+        return json.loads(re.search(r'id="data">(.*?)</script>', page, re.S).group(1))
+
+    def test_dashboard_follows_every_change(self):
+        self.run_command("commessa", "CAP", "--cliente", "</script><b>Rossi", "--prezzo", "900", "--scadenza", "ieri")
+        data = self.dashboard()
+        entry = data["commesse"][0]
+        self.assertEqual(entry["cliente"], "</script><b>Rossi")
+        self.assertEqual((entry["prezzo"], entry["da_fatturare"]), (900, 900))
+        self.assertIn(["critico", "Scaduta da 1 giorno"], entry["avvisi"])
+        self.run_command("consegna", "CAP", "Relazione", "--stato", "consegnata")
+        entry = self.dashboard()["commesse"][0]
+        self.assertEqual((entry["consegne_fatte"], entry["consegne_totali"]), (1, 1))
+        self.assertIn(["attenzione", "Lavoro completo: puoi fatturare"], entry["avvisi"])
+        self.assertEqual(entry["giornale"][0]["consegne"], ["Relazione"])
+
+    def test_data_from_the_first_version(self):
+        (self.home / "dati").mkdir()
+        old = {"tariffa": 50, "progetti": {"CAP": {"prezzo_corpo": 700, "ore_tradizionali": 30, "concluso": True}}}
+        (self.home / "dati" / "impostazioni.json").write_text(json.dumps(old), encoding="utf-8")
+        summary = json.loads(self.run_command("riepilogo", "--json"))["progetti"][0]
+        self.assertEqual((summary["criterio"], summary["totale"]), ("prodotto", 700))
+        self.assertEqual(self.dashboard()["commesse"][0]["stato"], "conclusa")
+
+    @unittest.skipUnless(shutil.which("git"), "serve git")
+    def test_work_is_described_from_the_folder(self):
+        folder = self.home / "lavori" / "Muro"
+        (folder / "tests").mkdir(parents=True)
+        (folder / "LEGGIMI.md").write_text("# Verifica di muri", encoding="utf-8")
+        (folder / "src.py").write_text('"""Spinta delle terre."""\n\ndef spinta():\n    return 1\n', encoding="utf-8")
+        (folder / "tests" / "test_src.py").write_text("x = 1\n", encoding="utf-8")
+        (folder / "tavola.dwg").write_bytes(b"x")
+        identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+        for command in (["init", "-q"], ["add", "-A"], [*identity, "commit", "-qm", "Prima verifica"]):
+            subprocess.run(["git", "-C", str(folder), *command], check=True, capture_output=True)
+        self.run_command("commessa", "Muro", "--cartella", str(folder))
+        work = json.loads(self.run_command("lavoro", "Muro", "--json"))["cartelle"][0]
+        self.assertEqual(work["file"], {"Codice": 2, "Documenti": 1, "Disegni e modelli": 1})
+        self.assertEqual((work["righe_di_codice"], work["file_di_collaudo"]), (3, 1))
+        self.assertEqual(work["moduli"][0]["cosa_fa"], "Spinta delle terre. [spinta]")
+        self.assertEqual(work["versioni"][0]["testo"], "Prima verifica")
+        self.assertIn("Verifica di muri", work["presentazione"])
+
+    def test_requests_are_read_but_never_saved(self):
+        self.run_command("imposta", "tariffa", "10")
+        text = self.run_command("lavoro", "CAP", "--richieste")
+        self.assertEqual(text.count("segreto del cliente"), 4)  # tre richieste e il titolo della giornata
+        stored = json.loads((self.home / "dati" / "sessioni.json").read_text(encoding="utf-8"))
+        self.assertNotIn("requests", json.dumps(stored))
+
+    def event(self, name, session_id="s1"):
+        payload = json.dumps({"hook_event_name": name, "session_id": session_id})
+        with mock.patch.object(sys, "stdin", io.StringIO(payload)), mock.patch.object(automation, "spawn") as spawned:
+            output = self.run_command("automatico")
+        return (json.loads(output)["systemMessage"] if output else "", spawned.call_count)
+
+    def test_events_greet_and_collect(self):
+        message, launched = self.event("SessionStart")
+        self.assertIn("Il gestionale è attivo", message)
+        self.assertEqual(launched, 1)
+        self.assertEqual(self.event("SessionStart"), ("", 0))  # la stessa chiamata, dal secondo interprete
+        with mock.patch.object(sys, "stdin", io.StringIO("")), mock.patch.object(automation, "spawn") as spawned:
+            self.run_command("automatico")  # il primo interprete ha già letto l'ingresso
+        self.assertEqual(spawned.call_count, 0)
+        self.assertEqual(self.event("Stop"), ("", 0))  # raccolto da meno di due minuti
+        self.assertEqual(self.event("SessionEnd"), ("", 1))
+
+    def test_morning_greeting(self):
+        self.run_command("lavora")
+        self.run_command("commessa", "CAP", "--scadenza", "ieri")
+        storage.write_state("saluto", {"benvenuto": "2026-11-01", "giorno": "2026-11-01"})
+        message, _launched = self.event("SessionStart")
+        self.assertIn("CAP 0,8 h", message)
+        self.assertIn("CAP, scaduta da 1 giorno", message)
+        self.assertEqual(self.event("SessionStart", "s2")[0], "")  # una volta al giorno
+        self.run_command("imposta", "saluto", "no")
+        storage.write_state("saluto", {"benvenuto": "2026-11-01", "giorno": "2026-11-01"})
+        self.assertEqual(self.event("SessionStart", "s3")[0], "")
+
+    def test_nothing_happens_inside_the_analysis(self):
+        os.environ[analysis.GUARD] = "1"
+        self.assertEqual(self.event("SessionStart"), ("", 0))
+        self.run_command("lavora")
+        self.assertFalse((self.home / "dati" / "sessioni.json").exists())
+
+    def fake_answer(self, _program, question):
+        content = json.loads(question)
+        rows = [{"id": row["id"], "attivita": "Relazione"} for row in content["richieste"]]
+        activity = {"commessa": "CAP", "nome": "Relazione", "descrizione": "Pronta per il deposito", "stato": "pronta"}
+        proposal = {"commessa": "CAP", "tipo": "cliente", "valore": "Impresa Verdi", "perche": "per Verdi"}
+        days = [{"commessa": "CAP", "data": "2026-11-10", "testo": "Stesura della relazione"}]
+        return json.dumps({"richieste": rows, "attivita": [activity], "giornate": days, "proposte": [proposal]})
+
+    def test_background_round_fills_the_register(self):
+        with mock.patch.object(analysis, "ask", self.fake_answer), mock.patch.object(analysis, "find_program", lambda name: name):
+            self.assertEqual(self.run_command("lavora"), "")
+            with mock.patch.object(analysis, "ask", side_effect=AssertionError("troppo presto")):
+                self.run_command("lavora")
+        data = self.dashboard()
+        row = data["commesse"][0]["attivita"][0]
+        self.assertEqual((row["nome"], row["stato"], round(row["ore"], 2)), ("Relazione", "pronta", 0.82))
+        self.assertEqual(data["proposte"][0]["testo"], "Il cliente è Impresa Verdi")
+        self.run_command("registra", "CAP", "1", "--data", "10/11/2026", "--attivita", "Sopralluogo", "--nota", "Sopralluogo sul ponte")
+        self.assertIn("Stesura della relazione; Sopralluogo sul ponte", self.run_command("giornate"))
+        number = str(data["proposte"][0]["id"])
+        self.assertIn("Impresa Verdi", self.run_command("proposte"))
+        self.assertIn("Non c'è la proposta 999", self.run_command("conferma", "999", code=1))
+        self.run_command("conferma", number)
+        data = self.dashboard()
+        self.assertEqual((data["commesse"][0]["cliente"], data["proposte"]), ("Impresa Verdi", []))
+        self.assertIn("Niente da confermare", self.run_command("proposte"))
+
+    def test_analysis_can_be_turned_off(self):
+        self.run_command("imposta", "analisi", "no")
+        with mock.patch.object(analysis, "ask", side_effect=AssertionError("era spenta")):
+            self.run_command("lavora")
+        self.assertFalse((self.home / "dati" / "stato" / "ultimo_errore.json").exists())
+        self.assertEqual(self.dashboard()["commesse"][0]["attivita"][0]["nome"], attribution.GENERIC)
+
+    def test_the_assistant_in_use_can_answer(self):
+        question = self.run_command("analisi", "--domanda")
+        self.assertIn('"segreto del cliente"', question)
+        answer = self.home / "risposta.json"
+        answer.write_text(self.fake_answer("", question[question.rindex('{"attivita_note"') :]), encoding="utf-8")
+        self.assertIn("Capite 3 richieste", self.run_command("analisi", "--risposta", str(answer)))
+        self.assertIn("Relazione", self.run_command("attivita", "CAP"))
+        self.assertIn("Non c'è nulla da capire", self.run_command("analisi", "--domanda"))
+
+    def test_activities_can_be_corrected(self):
+        self.run_command("commessa", "Altra")
+        self.assertIn("non ha l'attività", self.run_command("attivita", "CAP", "--rinomina", "Boh", "Calcolo", code=1))
+        self.run_command("attivita", "CAP", "--rinomina", "Varie", "Calcolo")
+        self.assertIn("Calcolo", self.run_command("attivita", "CAP"))
+        self.run_command("attivita", "CAP", "--rinomina", "Calcolo", "Varie")  # si può tornare indietro
+        self.assertIn("Varie", self.run_command("attivita", "CAP"))
+        self.run_command("attivita", "CAP", "--sposta", "Varie", "Altra")
+        moved = json.loads(self.run_command("attivita", "--json"))
+        self.assertEqual(list(moved), ["Altra"])
+        self.run_command("registra", "Altra", "2", "--attivita", "Sopralluogo")
+        self.assertIn("Sopralluogo", self.run_command("attivita", "Altra"))
+
+    def test_schedule(self):
+        with mock.patch.object(automation, "_run", return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
+            self.assertIn("ogni 2 ore", self.run_command("attiva", "--ogni", "2"))
+            self.assertTrue(automation.is_scheduled())
+            self.assertIn("attivo", self.run_command("stato"))
+            copy = automation.installed_program()
+            result = subprocess.run([sys.executable, str(copy), "stato"], capture_output=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.run_command("attiva", "--togli")
+            self.assertGreaterEqual(run.call_count, 2)
+        self.assertFalse(automation.is_scheduled())
+
+    def test_data_of_the_previous_name_is_kept(self):
+        del os.environ["GESTIONALE_HOME"]
+        old = self.home / ".capocommessa"
+        old.mkdir()
+        (old / "impostazioni.json").write_text('{"tariffa": 75}', encoding="utf-8")
+        self.assertIn("75", self.run_command("stato"))
+        self.assertTrue((self.home / ".gestionale" / "impostazioni.json").exists())
+        self.assertTrue((old / "impostazioni.json").exists())
+
+    def test_input_formats(self):
+        self.assertEqual(gestionale.parse_hours("1:30"), 1.5)
+        self.assertEqual(gestionale.parse_hours("1h30"), 1.5)
+        self.assertEqual(gestionale.parse_hours("45m"), 0.75)
+        self.assertEqual(gestionale.parse_hours("2,5"), 2.5)
+        self.assertEqual(gestionale.parse_hours("3h"), 3)
+        self.assertEqual(gestionale.parse_number("1.234,56"), 1234.56)
+        self.assertEqual(gestionale.parse_day("ieri"), date.today() - timedelta(days=1))
+
+
+class Branding(unittest.TestCase):
+    def test_any_brand_color_stays_readable(self):
+        for color in ("#ffff00", "#0f5c6e", "#ffffff", "#000000", "#e30613"):
+            for surface in ("#ffffff", "#1a1f24"):
+                adjusted = branding.readable(color, surface)
+                ratio = branding.contrast(branding._channels(adjusted), branding._channels(surface))
+                self.assertGreaterEqual(ratio, 4.5, (color, surface))
+
+    def test_wrong_files_are_refused(self):
+        with self.assertRaises(storage.GestionaleError):
+            branding._kind(b"%PDF-1.7")
+        self.assertEqual(branding._kind(b'<?xml version="1.0"?><svg/>'), "svg")
+
+
+class Package(unittest.TestCase):
+    def test_versions_match(self):
+        versions = {gestionale.__version__}
+        for name in (".claude-plugin/plugin.json", ".codex-plugin/plugin.json", "gemini-extension.json"):
+            versions.add(json.loads((ROOT / name).read_text(encoding="utf-8"))["version"])
+        skill = (ROOT / "skills" / "gestionale" / "SKILL.md").read_text(encoding="utf-8")
+        versions.add(skill.split('version: "', 1)[1].split('"', 1)[0])
+        self.assertEqual(len(versions), 1, versions)
+
+    def test_running_leaves_no_trace_in_the_package(self):
+        # Gemini CLI disattiva un'estensione se trova nella sua cartella file nuovi.
+        with tempfile.TemporaryDirectory() as folder:
+            copy = Path(folder) / "scripts"
+            shutil.copytree(ROOT / "skills" / "gestionale" / "scripts", copy, ignore=shutil.ignore_patterns("__pycache__"))
+            environment = {**os.environ, "GESTIONALE_HOME": str(Path(folder) / "dati")}
+            environment.pop("PYTHONDONTWRITEBYTECODE", None)
+            command = [sys.executable, str(copy / "gestionale.py"), "proposte"]
+            subprocess.run(command, check=True, capture_output=True, env=environment)
+            self.assertEqual(list(copy.rglob("__pycache__")), [])
+
+    def test_hooks_point_to_the_program(self):
+        program = "skills/gestionale/scripts/gestionale.py"
+        self.assertTrue((ROOT / program).exists())
+        for name, events in (("hooks", {"SessionStart", "SessionEnd"}), ("claude", {"Stop"}), ("codex", {"SessionStart", "Stop", "SessionEnd"})):
+            content = json.loads((ROOT / "hooks" / f"{name}.json").read_text(encoding="utf-8"))["hooks"]
+            self.assertEqual(set(content), events)
+            for groups in content.values():
+                handler = groups[0]["hooks"][0]
+                self.assertEqual(handler["command"].count(f'/{program}" automatico;'), 2)
+                self.assertTrue(handler["command"].endswith("exit 0"))
+                self.assertNotIn("timeout", handler)  # secondi per Claude Code, millisecondi per Gemini
+
+    def test_every_command_is_documented(self):
+        text = (ROOT / "skills" / "gestionale" / "references" / "comandi.md").read_text(encoding="utf-8")
+        parser = gestionale.build_parser()
+        commands = parser._subparsers._group_actions[0].choices
+        for name in commands:
+            self.assertIn(f"`{name}", text)
+        for key in storage.DEFAULT_CONFIG:
+            if key != "progetti":
+                self.assertIn(f"`{key}`", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

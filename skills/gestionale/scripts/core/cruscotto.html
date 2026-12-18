@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Cruscotto delle commesse</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --ground: #eef1f3; --sheet: #ffffff; --ink: #1b232b; --soft: #56626d; --line: #d3dade; --track: #e2e8eb;
+  --accent: %COLORE_CHIARO%;
+  --good: #0a7d1c; --warning: #8a5a00; --critical: #b3261e;
+  --warning-bg: #fff4d6; --critical-bg: #fde9e7; --note-bg: #eef1f3;
+  --figures: Bahnschrift, "DIN Alternate", "Segoe UI", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    --ground: #11161a; --sheet: #1a1f24; --ink: #e9edf0; --soft: #a3afb9; --line: #323b43; --track: #2b343b;
+    --accent: %COLORE_SCURO%;
+    --good: #58c96a; --warning: #f0bd4f; --critical: #ff9d94;
+    --warning-bg: #3a2f14; --critical-bg: #43201d; --note-bg: #262e35;
+  }
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ground: #11161a; --sheet: #1a1f24; --ink: #e9edf0; --soft: #a3afb9; --line: #323b43; --track: #2b343b;
+  --accent: %COLORE_SCURO%;
+  --good: #58c96a; --warning: #f0bd4f; --critical: #ff9d94;
+  --warning-bg: #3a2f14; --critical-bg: #43201d; --note-bg: #262e35;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 16px/1.5 "Segoe UI", system-ui, -apple-system, sans-serif; }
+button, select, input { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+h1, h2, h3, p { margin: 0; }
+h1, h2, h3, .figure { font-family: var(--figures); font-weight: 600; }
+
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding: 14px clamp(16px, 3vw, 36px); background: var(--sheet); border-bottom: 3px solid var(--accent); }
+.logo:empty { display: none; }
+.logo img { display: block; height: 44px; max-width: 200px; object-fit: contain; object-position: left; }
+:root[data-theme="dark"] .logo img { background: #fff; padding: 4px 8px; border-radius: 4px; }
+@media (prefers-color-scheme: dark) { :root:where(:not([data-theme="light"])) .logo img { background: #fff; padding: 4px 8px; border-radius: 4px; } }
+.top h1 { font-size: 1.3rem; line-height: 1.2; }
+.top .studio { color: var(--soft); font-size: .9rem; }
+.top .tools { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; font-size: .9rem; color: var(--soft); }
+.top label { display: flex; align-items: center; gap: 6px; min-height: 32px; color: var(--ink); }
+input[type="checkbox"] { accent-color: var(--accent); width: 18px; height: 18px; margin: 0; }
+
+.desk { display: grid; grid-template-columns: minmax(250px, 320px) minmax(0, 1fr); align-items: start; gap: 24px; padding: 24px clamp(16px, 3vw, 36px) 60px; max-width: 1400px; margin: 0 auto; }
+.rack { display: grid; gap: 10px; position: sticky; top: 16px; max-height: calc(100dvh - 32px); overflow: auto; padding: 3px; }
+.rack .filter { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.rack select { background: var(--sheet); border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; min-height: 36px; }
+.rack h2 { font-size: 1rem; }
+.rack ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.folder { display: block; width: 100%; text-align: left; background: var(--sheet); border: 0; border-left: 5px solid transparent; padding: 11px 14px; cursor: pointer; }
+.folder:hover { border-left-color: var(--line); }
+.folder[aria-current="true"] { border-left-color: var(--accent); }
+.folder .name { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.folder .who { display: block; color: var(--soft); font-size: .875rem; }
+.folder .row { display: flex; justify-content: space-between; gap: 10px; margin-top: 4px; font-size: .875rem; color: var(--soft); font-variant-numeric: tabular-nums; }
+.flag { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; }
+.flag.critico { color: var(--critical); } .flag.attenzione { color: var(--warning); } .flag.nota { color: var(--soft); }
+
+.sheet { background: var(--sheet); padding: clamp(18px, 3vw, 34px); min-width: 0; container-type: inline-size; }
+.sheet header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 24px; }
+.sheet h2 { font-size: clamp(1.5rem, 4cqi, 2.1rem); line-height: 1.15; text-wrap: balance; overflow-wrap: anywhere; }
+.sheet .who { color: var(--soft); font-size: 1.05rem; }
+.sheet .when { text-align: right; color: var(--soft); }
+.sheet .when strong { display: block; color: var(--ink); font-weight: 600; }
+.sheet .about { margin-top: 12px; max-width: 68ch; }
+.alerts { list-style: none; margin: 18px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.alerts li { display: flex; align-items: center; gap: 8px; padding: 7px 12px; font-weight: 600; font-size: .94rem; }
+.alerts .critico { background: var(--critical-bg); color: var(--critical); }
+.alerts .attenzione { background: var(--warning-bg); color: var(--warning); }
+.alerts .nota { background: var(--note-bg); color: var(--soft); }
+svg.icon { width: 16px; height: 16px; flex: none; }
+.sheet section { margin-top: 30px; }
+.sheet h3 { font-size: 1.1rem; margin-bottom: 10px; }
+@container (max-width: 720px) { .sheet .when { text-align: left; } }
+
+.hours { display: flex; flex-wrap: wrap; gap: 8px 34px; margin-bottom: 12px; }
+.hours div { display: flex; flex-direction: column-reverse; }
+.hours dt { color: var(--soft); font-size: .9rem; }
+.hours dd { margin: 0; font-size: 1.5rem; line-height: 1.2; }
+.chart { position: relative; padding-top: 1.5rem; }
+.plot { display: flex; align-items: flex-end; gap: 2px; height: 120px; border-bottom: 1px solid var(--soft); background: linear-gradient(var(--line) 0 0) 0 0 / 100% 1px no-repeat; }
+.bar { flex: 1; height: 100%; display: flex; align-items: flex-end; justify-content: center; background: none; border: 0; padding: 0; min-width: 0; }
+.bar i { display: block; width: 100%; max-width: 24px; background: var(--accent); border-radius: 3px 3px 0 0; }
+.bar.weekend { background: color-mix(in srgb, var(--track) 55%, transparent); }
+.bar:hover i, .bar:focus-visible i { opacity: .72; }
+.bar:focus-visible { outline-offset: -2px; }
+.axis { display: flex; justify-content: space-between; color: var(--soft); font-size: .84rem; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.scale { position: absolute; top: 0; right: 0; font-size: .84rem; color: var(--soft); }
+.tip { position: absolute; bottom: calc(100% - 1rem); transform: translateX(-50%); background: var(--ink); color: var(--sheet); padding: 7px 11px; font-size: .88rem; line-height: 1.35; width: max-content; max-width: min(280px, 80cqi); pointer-events: none; z-index: 2; }
+.tip strong { display: block; font-size: 1rem; }
+.tip[hidden] { display: none; }
+
+.todo-box { background: var(--sheet); border-left: 5px solid var(--accent); padding: 14px 18px; margin: 24px clamp(16px, 3vw, 36px) 0; }
+.todo-box h2 { font-size: 1.1rem; }
+.todo-box ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.todo-box li { padding: 7px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.todo-box .why { color: var(--soft); font-size: .9rem; display: block; }
+.work { width: 100%; border-collapse: collapse; }
+.work th { text-align: left; font-weight: 600; font-size: .9rem; color: var(--soft); border-bottom: 1px solid var(--ink); padding: 6px 14px 6px 0; }
+.work td { padding: 10px 14px 10px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.work .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.work th:last-child, .work td:last-child { padding-right: 0; }
+.work .label { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 0 10px; overflow-wrap: anywhere; }
+.work .label svg { width: 18px; height: 18px; margin-top: 3px; }
+.work .label .detail, .work .label .track { grid-column: 2; }
+.work .label .detail { color: var(--soft); font-size: .9rem; }
+.work .track { height: 5px; background: var(--track); border-radius: 3px; overflow: hidden; margin-top: 7px; }
+.work .track i { display: block; height: 100%; background: var(--accent); }
+@container (max-width: 560px) { .work .wide { display: none; } }
+
+.done svg { color: var(--good); } .ready svg { color: var(--good); } .doing svg { color: var(--accent); } .todo svg { color: var(--soft); } .none svg { visibility: hidden; }
+.meter { height: 8px; background: var(--track); border-radius: 4px; overflow: hidden; margin: 2px 0 6px; }
+.meter i { display: block; height: 100%; background: var(--accent); }
+.caption { color: var(--soft); font-size: .9rem; }
+
+.ledger { margin: 0; max-width: 460px; }
+.ledger div { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.ledger dt { color: var(--soft); } .ledger dd { margin: 0; font-variant-numeric: tabular-nums; text-align: right; }
+.ledger .main { font-size: 1.15rem; } .ledger .main dt { color: var(--ink); font-weight: 600; }
+.ledger .main dd { font-weight: 600; }
+
+.journal { width: 100%; border-collapse: collapse; }
+.journal th { text-align: left; font-weight: 600; font-size: .9rem; color: var(--soft); border-bottom: 1px solid var(--ink); padding: 6px 12px 6px 0; }
+.journal td { padding: 9px 12px 9px 0; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+.journal .day { white-space: nowrap; width: 8.5rem; }
+.journal .num { text-align: right; white-space: nowrap; padding-right: 0; font-variant-numeric: tabular-nums; }
+.journal .mark { display: flex; align-items: center; gap: 6px; font-weight: 600; font-size: .92rem; margin-top: 2px; }
+.journal .mark svg { color: var(--good); }
+.more { margin-top: 12px; background: none; border: 1px solid var(--soft); border-radius: 4px; padding: 8px 14px; min-height: 40px; cursor: pointer; }
+.empty { color: var(--soft); max-width: 60ch; }
+.say { background: var(--note-bg); padding: 2px 7px; color: var(--ink); }
+.loose { font-size: .9rem; color: var(--soft); padding: 4px 2px; }
+
+@media (max-width: 860px) {
+  .desk { grid-template-columns: minmax(0, 1fr); gap: 18px; padding-top: 16px; }
+  .rack { position: static; max-height: none; }
+  .rack ul { display: flex; overflow-x: auto; gap: 8px; padding: 3px 3px 8px; scroll-snap-type: x proximity; }
+  .rack li { flex: 0 0 min(230px, 76vw); scroll-snap-align: start; }
+  .folder { height: 100%; }
+  .top .tools { margin-left: 0; }
+  .journal .day { width: 5.2rem; white-space: normal; }
+}
+@media print { .rack, .tools, .more { display: none; } .desk { display: block; padding: 0; } body { background: #fff; } }
+@media (forced-colors: active) { .bar i, .meter i { background: CanvasText; } .folder[aria-current="true"] { outline: 2px solid Highlight; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="logo">%LOGO%</div>
+  <div><h1>Commesse</h1><p class="studio" id="studio"></p></div>
+  <div class="tools">
+    <span id="totals"></span>
+    <span id="updated"></span>
+    <label><input type="checkbox" id="amounts" checked> Mostra importi</label>
+  </div>
+</header>
+<section class="todo-box" id="proposals" hidden></section>
+<main class="desk">
+  <nav class="rack" aria-label="Commesse">
+    <div class="filter">
+      <h2 id="count"></h2>
+      <select id="filter" aria-label="Quali commesse mostrare">
+        <option value="open">In corso</option>
+        <option value="all">Tutte</option>
+      </select>
+    </div>
+    <ul id="list"></ul>
+    <p class="loose" id="loose" hidden></p>
+  </nav>
+  <article class="sheet" id="sheet" aria-live="polite"></article>
+</main>
+<script type="application/json" id="data">%DATI%</script>
+<script>
+"use strict";
+const data = JSON.parse(document.getElementById("data").textContent);
+const state = { selected: null, filter: "open", amounts: true, full: false };
+
+/* Le preferenze sono solo una comodità: se il browser le blocca si riparte da zero. */
+function recall(key) { try { return localStorage.getItem("gestionale." + key); } catch { return null; } }
+function remember(key, value) { try { localStorage.setItem("gestionale." + key, value); } catch { /* non importa */ } }
+
+const decimal = new Intl.NumberFormat("it-IT", { minimumFractionDigits: 0, maximumFractionDigits: 1 });
+const amount = new Intl.NumberFormat("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: "always" });
+const money = (value) => value === null || value === undefined ? "da valutare" : `${amount.format(value)} ${data.valuta}`;
+const hours = (value) => `${decimal.format(value)} h`;
+const parse = (iso) => { const [y, m, d] = iso.split("-").map(Number); return new Date(y, m - 1, d); };
+const short = new Intl.DateTimeFormat("it-IT", { day: "numeric", month: "short" });
+const long = new Intl.DateTimeFormat("it-IT", { weekday: "short", day: "numeric", month: "short" });
+const full = new Intl.DateTimeFormat("it-IT", { day: "numeric", month: "long", year: "numeric" });
+
+const ICONS = {
+  critico: "M8 1 15 14H1Z M8 6v4 M8 12v.5",
+  attenzione: "M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13Z M8 4.5v4.2 M8 11v.5",
+  nota: "M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13Z M8 4.5V8l2.5 1.5",
+  done: "M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13Z M5 8.2l2.2 2.2L11.2 6",
+  doing: "M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13Z M8 1.5v13",
+  ready: "M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13Z M5.5 8h5",
+  none: "",
+  todo: "M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13Z",
+};
+function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", ICONS[name]);
+  path.setAttribute("fill", "none");
+  path.setAttribute("stroke", "currentColor");
+  path.setAttribute("stroke-width", "1.7");
+  path.setAttribute("stroke-linecap", "round");
+  path.setAttribute("stroke-linejoin", "round");
+  svg.append(path);
+  return svg;
+}
+/* I testi arrivano da chat e cartelle: entrano sempre come testo, mai come HTML. */
+function el(tag, options = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(options)) {
+    if (key === "class") node.className = value;
+    else if (key === "on") for (const [type, handler] of Object.entries(value)) node.addEventListener(type, handler);
+    else if (value !== null && value !== undefined && value !== false) node.setAttribute(key, value === true ? "" : value);
+  }
+  node.append(...children.filter((child) => child !== null && child !== undefined && child !== ""));
+  return node;
+}
+
+function visible() {
+  const open = data.commesse.filter((item) => item.stato === "in corso");
+  return state.filter === "open" && open.length ? open : data.commesse;
+}
+
+function drawList() {
+  const items = visible();
+  document.getElementById("count").textContent = items.length === 1 ? "1 commessa" : `${items.length} commesse`;
+  const list = document.getElementById("list");
+  list.replaceChildren(...items.map((item) => {
+    const alert = item.avvisi[0];
+    const status = alert
+      ? el("span", { class: `flag ${alert[0]}` }, icon(alert[0]), item.avvisi.length > 1 ? `${item.avvisi.length} avvisi` : alert[1])
+      : el("span", {}, item.interno ? "Interna" : item.stato === "in corso" ? "Regolare" : item.stato[0].toUpperCase() + item.stato.slice(1));
+    const count = item.consegne_totali ? `${item.consegne_fatte} di ${item.consegne_totali}` : `${hours(item.ore_settimana)} in settimana`;
+    return el("li", {}, el("button", {
+      class: "folder", type: "button", "aria-current": item.nome === state.selected ? "true" : null,
+      on: { click: () => select(item.nome, true) },
+    }, el("span", { class: "name" }, item.nome), el("span", { class: "who" }, item.cliente || ""),
+    el("span", { class: "row" }, status, el("span", { title: item.consegne_totali ? "Consegne completate" : null }, count))));
+  }));
+  const loose = document.getElementById("loose");
+  loose.hidden = data.senza_commessa < 0.05;
+  loose.textContent = `${hours(data.senza_commessa)} senza commessa: chiedi all'assistente di assegnarle.`;
+}
+
+function chart(item) {
+  const today = parse(data.oggi);
+  const top = Math.max(...item.serie);
+  const scale = top <= 0 ? 1 : top;
+  const tip = el("div", { class: "tip", role: "status", hidden: true });
+  const journal = new Map(item.giornale.map((row) => [row.data, row]));
+  const days = item.serie.map((value, index) => {
+    const day = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (item.serie.length - 1 - index));
+    const iso = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
+    return { day, value, row: journal.get(iso) };
+  });
+  const hide = () => { tip.hidden = true; };
+  const plot = el("div", { class: "plot", on: { pointerleave: hide } }, ...days.map(({ day, value, row }, index) => {
+    const show = () => {
+      tip.replaceChildren(el("strong", {}, hours(value)), long.format(day), row && row.attivita ? el("div", {}, row.attivita.slice(0, 120)) : "");
+      tip.hidden = false;
+      tip.style.left = `${Math.min(84, Math.max(16, (index + 0.5) / days.length * 100))}%`;
+    };
+    const weekend = day.getDay() === 0 || day.getDay() === 6;
+    return el("button", {
+      class: weekend ? "bar weekend" : "bar", type: "button", tabindex: value > 0 ? "0" : "-1",
+      "aria-label": `${long.format(day)}: ${hours(value)}`, on: { pointerenter: show, focus: show, blur: hide },
+    }, el("i", { style: `height:${Math.max(value > 0 ? 2 : 0, value / scale * 100)}%` }));
+  }));
+  return el("div", { class: "chart" }, plot, top > 0 ? el("span", { class: "scale" }, `${hours(top)} il giorno più pieno`) : "", tip,
+    el("div", { class: "axis" }, el("span", {}, short.format(days[0].day)), el("span", {}, "oggi")));
+}
+
+function activities(item) {
+  const section = el("section", {}, el("h3", {}, "Attività"));
+  if (!item.attivita.length) {
+    section.append(el("p", { class: "empty" }, "Nessuna attività riconosciuta finora: compaiono da sole appena lavori su questa commessa."));
+    return section;
+  }
+  if (item.consegne_totali) {
+    const share = item.consegne_fatte / item.consegne_totali * 100;
+    const text = `Completate ${item.consegne_fatte} di ${item.consegne_totali}`;
+    section.append(el("div", { class: "meter", role: "img", "aria-label": text }, el("i", { style: `width:${share}%` })), el("p", { class: "caption" }, text));
+  }
+  const kinds = { "consegnata": ["done", "Consegnata"], "pronta": ["ready", "Pronta"], "in corso": ["doing", "In corso"], "da fare": ["todo", "Da fare"] };
+  const top = Math.max(...item.attivita.map((row) => row.ore), 0.01);
+  const priced = state.amounts && !item.interno && item.attivita.some((row) => row.importo !== null && row.importo !== undefined);
+  section.append(el("table", { class: "work" },
+    el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "Su cosa"), el("th", { scope: "col", class: "wide" }, "Stato"),
+      el("th", { scope: "col", class: "num wide" }, "Settimana"), el("th", { scope: "col", class: "num" }, "Ore"),
+      priced ? el("th", { scope: "col", class: "num" }, "Valore") : "")),
+    el("tbody", {}, ...item.attivita.map((row) => {
+      const [kind, label] = kinds[row.stato] || ["none", ""];
+      const when = row.data ? `${label} ${short.format(parse(row.data))}` : label;
+      return el("tr", {},
+        el("td", {}, el("div", { class: `label ${kind}` }, icon(kind), el("span", {}, row.nome),
+          row.dettaglio ? el("span", { class: "detail" }, row.dettaglio) : "",
+          row.ore > 0 ? el("span", { class: "track" }, el("i", { style: `width:${row.ore / top * 100}%` })) : "")),
+        el("td", { class: "wide" }, when),
+        el("td", { class: "num wide" }, row.ore_settimana ? decimal.format(row.ore_settimana) : ""),
+        el("td", { class: "num" }, row.ore ? decimal.format(row.ore) : ""),
+        priced ? el("td", { class: "num" }, row.importo === null || row.importo === undefined ? "" : money(row.importo)) : "");
+    }))));
+  return section;
+}
+
+function drawProposals() {
+  const box = document.getElementById("proposals");
+  box.hidden = !data.proposte.length;
+  if (box.hidden) return;
+  const count = data.proposte.length === 1 ? "1 cosa da confermare" : `${data.proposte.length} cose da confermare`;
+  box.replaceChildren(el("h2", {}, count),
+    el("p", { class: "caption" }, "Le ho capite dal tuo lavoro. Di' all'assistente ", el("span", { class: "say" }, "conferma tutte"), " oppure ", el("span", { class: "say" }, `scarta la ${data.proposte[0].id}`), "."),
+    el("ul", {}, ...data.proposte.slice(0, 8).map((row) => el("li", {}, `${row.id}. ${row.commessa}: ${row.testo}`, row.perche ? el("span", { class: "why" }, row.perche) : ""))));
+}
+
+function ledger(item) {
+  const basis = { ore: "a ore", prodotto: "a prodotto", entrambi: "a prodotto più ore extra" }[item.criterio];
+  const rows = [];
+  const add = (label, value, main) => rows.push(el("div", { class: main ? "main" : "" }, el("dt", {}, label), el("dd", {}, value)));
+  if (item.interno) return null;
+  if (state.amounts) {
+    add(`Compenso ${basis}`, money(item.prezzo));
+    if (item.spese) add("Spese", money(item.spese));
+    if (item.fatturato) add("Fatturato", money(item.fatturato));
+    add("Da fatturare", money(item.da_fatturare), true);
+    if (item.resa !== null && item.criterio !== "ore") add("Resa per ora lavorata", money(item.resa));
+  }
+  if (item.ore_previste) add("Ore usate sulle previste", `${decimal.format(item.ore_totali)} di ${decimal.format(item.ore_previste)}`);
+  if (item.revisioni_fatte || item.revisioni_incluse !== null) {
+    add("Giri di revisione", item.revisioni_incluse === null ? String(item.revisioni_fatte) : `${item.revisioni_fatte} su ${item.revisioni_incluse} compresi`);
+  }
+  if (!rows.length) return null;
+  return el("section", {}, el("h3", {}, state.amounts ? "Conti" : "Avanzamento"), el("dl", { class: "ledger" }, ...rows));
+}
+
+function journal(item) {
+  const section = el("section", {}, el("h3", {}, "Giornale"));
+  if (!item.giornale.length) {
+    section.append(el("p", { class: "empty" }, "Nessuna attività registrata finora."));
+    return section;
+  }
+  const rows = state.full ? item.giornale : item.giornale.slice(0, 10);
+  section.append(el("table", { class: "journal" },
+    el("thead", {}, el("tr", {}, el("th", { scope: "col", class: "day" }, "Giorno"), el("th", { scope: "col" }, "Cosa è stato fatto"), el("th", { scope: "col", class: "num" }, "Ore"))),
+    el("tbody", {}, ...rows.map((row) => el("tr", {},
+      el("td", { class: "day" }, row.data === data.oggi ? "Oggi" : long.format(parse(row.data))),
+      el("td", {}, row.attivita, ...row.tipi.map((kind) => el("div", { class: "caption" }, kind)),
+        ...row.consegne.map((name) => el("div", { class: "mark" }, icon("done"), `Consegnato: ${name}`))),
+      el("td", { class: "num" }, row.ore ? decimal.format(row.ore) : "")))) ));
+  if (item.giornale.length > rows.length) {
+    section.append(el("button", { class: "more", type: "button", on: { click: () => { state.full = true; drawSheet(); } } },
+      `Mostra tutti i ${item.giornale.length} giorni`));
+  }
+  return section;
+}
+
+function drawSheet() {
+  const sheet = document.getElementById("sheet");
+  const item = data.commesse.find((entry) => entry.nome === state.selected);
+  if (!item) {
+    sheet.replaceChildren(el("h2", {}, "Nessuna commessa"), el("p", { class: "about empty" },
+      "Le commesse compaiono da sole quando lavori in una cartella con uno strumento di IA. Puoi anche chiedere all'assistente: ",
+      el("span", { class: "say" }, "crea la commessa Ristrutturazione Bianchi"), "."));
+    return;
+  }
+  const left = item.scadenza ? Math.round((parse(item.scadenza) - parse(data.oggi)) / 864e5) : null;
+  const when = item.scadenza ? el("div", { class: "when" }, el("strong", {}, full.format(parse(item.scadenza))),
+    left < 0 ? "Scadenza superata" : left === 0 ? "Scade oggi" : left === 1 ? "Scade domani" : `Mancano ${left} giorni`) : "";
+  const today = item.giornale.find((row) => row.data === data.oggi);
+  const parts = [
+    el("header", {}, el("div", {}, el("h2", {}, item.nome), item.cliente ? el("p", { class: "who" }, item.cliente) : ""), when),
+    item.descrizione ? el("p", { class: "about" }, item.descrizione) : null,
+    item.avvisi.length ? el("ul", { class: "alerts" }, ...item.avvisi.map(([level, text]) => el("li", { class: level }, icon(level), text))) : null,
+    el("section", {}, el("h3", {}, "Ore"),
+      el("dl", { class: "hours" }, ...[["Oggi", item.ore_oggi], ["Settimana", item.ore_settimana], ["Totale", item.ore_totali]]
+        .map(([label, value]) => el("div", {}, el("dt", {}, label), el("dd", { class: "figure" }, hours(value))))),
+      today && today.attivita ? el("p", { class: "caption" }, `Oggi: ${today.attivita}`) : null, chart(item)),
+    activities(item),
+    ledger(item),
+    item.revisione_aperta ? el("section", {}, el("h3", {}, "Revisione aperta"), el("p", {}, item.revisione_aperta)) : null,
+    journal(item),
+  ];
+  sheet.replaceChildren(...parts.filter(Boolean));
+}
+
+function select(name, scroll) {
+  state.selected = name;
+  state.full = false;
+  remember("commessa", name);
+  drawList();
+  drawSheet();
+  if (scroll && matchMedia("(max-width: 860px)").matches) document.getElementById("sheet").scrollIntoView({ block: "start" });
+}
+
+document.getElementById("studio").textContent = data.studio;
+document.getElementById("studio").hidden = !data.studio;
+const sum = (key) => data.commesse.reduce((total, item) => total + item[key], 0);
+document.getElementById("totals").textContent = `Oggi ${hours(sum("ore_oggi"))}, settimana ${hours(sum("ore_settimana"))}`;
+document.getElementById("updated").textContent = `Aggiornato il ${data.aggiornato}`;
+const filter = document.getElementById("filter");
+filter.addEventListener("change", () => {
+  state.filter = filter.value;
+  if (!visible().some((item) => item.nome === state.selected)) state.selected = visible()[0]?.nome ?? null;
+  drawList();
+  drawSheet();
+});
+const amounts = document.getElementById("amounts");
+state.amounts = recall("importi") !== "no";
+amounts.checked = state.amounts;
+amounts.addEventListener("change", () => {
+  state.amounts = amounts.checked;
+  remember("importi", state.amounts ? "sì" : "no");
+  drawSheet();
+});
+drawProposals();
+const previous = recall("commessa");
+select(visible().some((item) => item.nome === previous) ? previous : visible()[0]?.nome ?? null, false);
+/* Aperta come file resta al passo con le raccolte successive. */
+if (location.protocol === "file:") setInterval(() => { if (!document.hidden) location.reload(); }, 10 * 60 * 1000);
+</script>
+</body>
+</html>

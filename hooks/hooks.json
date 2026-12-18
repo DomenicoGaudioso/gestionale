@@ -1,0 +1,6 @@
+{
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "python \"${CLAUDE_PLUGIN_ROOT}${extensionPath}/skills/gestionale/scripts/gestionale.py\" automatico; python3 \"${CLAUDE_PLUGIN_ROOT}${extensionPath}/skills/gestionale/scripts/gestionale.py\" automatico; exit 0" }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "python \"${CLAUDE_PLUGIN_ROOT}${extensionPath}/skills/gestionale/scripts/gestionale.py\" automatico; python3 \"${CLAUDE_PLUGIN_ROOT}${extensionPath}/skills/gestionale/scripts/gestionale.py\" automatico; exit 0" }] }]
+  }
+}

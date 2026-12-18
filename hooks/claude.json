@@ -1,0 +1,6 @@
+{
+  "description": "Dopo ogni risposta tiene aggiornati ore e cruscotto, al massimo ogni due minuti. Apertura e chiusura sono in hooks.json.",
+  "hooks": {
+    "Stop": [{ "hooks": [{ "type": "command", "command": "python \"${CLAUDE_PLUGIN_ROOT}/skills/gestionale/scripts/gestionale.py\" automatico; python3 \"${CLAUDE_PLUGIN_ROOT}/skills/gestionale/scripts/gestionale.py\" automatico; exit 0", "async": true }] }]
+  }
+}

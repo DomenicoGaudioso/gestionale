@@ -1,0 +1,154 @@
+# Comandi
+
+Date: `18/12/2026`, `2026-12-18`, `oggi`, `ieri`. Ore: `1,5`, `1:30`, `45m`. Importi: `1.234,56` o `1234.56`.
+`C` è il nome della commessa, anche scritto in parte se non è ambiguo. Una commessa nasce da sola quando si lavora in una cartella, oppure con `commessa NOME`.
+
+Periodo, dove indicato: `--oggi`, `--settimana`, `--mese`, `--mese 2026-11`, `--dal DATA --al DATA`.
+`--fermo` usa il registro com'è, senza rileggere gli strumenti.
+
+## Attività e proposte
+
+| Comando | Cosa fa |
+|---|---|
+| `attivita [C] [periodo] [--json]` | ore, quota e richieste di ogni attività |
+| `attivita C --rinomina "DA" "A"` | cambia nome; se il nuovo esiste già le unisce. Vale anche per il futuro |
+| `attivita C --sposta "ATTIVITÀ" "COMMESSA"` | porta l'attività su un'altra commessa, anche per il futuro |
+| `proposte [--json]` | ciò che aspetta una conferma, con il numero |
+| `conferma NUMERO...` o `conferma tutte` | accetta: cliente, scadenza, revisione, spesa o consegna vengono registrati |
+| `scarta NUMERO...` o `scarta tutte` | rifiuta; la stessa proposta non torna |
+| `analisi` | capisce subito le richieste in attesa, senza aspettare il prossimo giro |
+| `analisi --domanda` | stampa istruzioni e materiale, perché risponda l'IA in uso |
+| `analisi --risposta FILE` | registra la risposta JSON alla domanda |
+
+## Il lavoro e il prodotto
+
+| Comando | Cosa fa |
+|---|---|
+| `lavoro C [periodo] [--richieste] [--json]` | cosa c'è nelle cartelle, cosa è cambiato, giornate e richieste |
+| `prodotto C [--json]` | mostra la scheda del prodotto con i valori |
+| `prodotto C --da FILE` | carica la scheda da un file JSON, sostituendo quella presente |
+| `consegna C "VOCE" [opzioni]` | aggiunge o aggiorna una consegna |
+| `listino [--cerca TESTO]` | prezzi già applicati, per restare coerenti |
+
+Opzioni di `consegna`: `--dettaglio`, `--quantita`, `--um`, `--prezzo` (unitario), `--ore-riferimento`, `--motivo`, `--stato "da fare|in corso|pronta|consegnata"`, `--data`, `--togli`.
+
+Formato della scheda. Tutti i campi sono facoltativi tranne `nome`:
+
+```json
+{
+  "problema": "Cosa serviva al cliente",
+  "descrizione": "Cosa gli viene consegnato, in due frasi",
+  "consegne": [
+    {
+      "nome": "Relazione di calcolo",
+      "dettaglio": "Pronta per il deposito",
+      "quantita": 1,
+      "um": "a corpo",
+      "prezzo": 450,
+      "ore_riferimento": null,
+      "stato": "consegnata",
+      "data_consegna": "2026-12-16",
+      "motivo": "Responsabilità della firma"
+    }
+  ],
+  "adeguamenti": [{"motivo": "Consegna urgente", "percentuale": 10}],
+  "escluso": ["Indagini geologiche"],
+  "condizioni": ["Pagamento a 30 giorni"],
+  "beneficio_annuo": null,
+  "beneficio_motivo": ""
+}
+```
+
+Una consegna vale `prezzo × quantita`. Senza prezzo vale `ore_riferimento × quantita × tariffa`. `motivo` e `adeguamenti` compaiono solo nella scheda interna.
+
+## Prezzo e documenti
+
+| Comando | Cosa fa |
+|---|---|
+| `prezzo C [--json]` | compenso secondo ore, prodotto ed entrambi; soglia interna e resa |
+| `offerta C [--validita 30] [--con-prezzi] [--uscita CARTELLA]` | offerta per il cliente |
+| `rendiconto C [--con-prezzi] [--con-ore] [--interno] [--uscita CARTELLA]` | documento a lavoro svolto, o scheda riservata |
+| `fattura C [--al DATA] [--importo N --spese N]` | prospetto con cassa, IVA, ritenuta |
+| `fatturato C IMPORTO [--fino-a D] [--numero N] [--data D]` | segna una fattura emessa, senza cassa e IVA |
+
+Con il criterio `ore` il rendiconto parte dal giorno dopo l'ultima fattura e accetta un periodo; `--tutto` ricomincia dall'inizio. Con gli altri criteri mostra tutta la commessa e toglie il già fatturato.
+
+## Seguire le commesse
+
+| Comando | Cosa mostra |
+|---|---|
+| `cruscotto [--apri] [--uscita FILE]` | pagina con ogni commessa, giorno per giorno |
+| `riepilogo [--commessa C] [periodo] [--json]` | ore, spese e importi per commessa |
+| `giornate [--commessa C] [periodo]` | ore giorno per giorno, con l'attività |
+| `sessioni [--commessa C] [--senza-commessa] [periodo]` | sessioni raccolte, con il codice |
+| `voci [--commessa C]` | ore, spese, revisioni e fatture inserite a mano, con il numero |
+| `stato` | cartella dei dati, ultima raccolta, impostazioni, richieste da capire, ultimo problema |
+
+## Registrare
+
+| Comando | Effetto |
+|---|---|
+| `aggiorna` | raccoglie le sessioni nuove |
+| `registra C ORE [--data D] [--attivita A] [--nota T] [--tipo TIPO]` | ore svolte senza IA |
+| `spesa C IMPORTO DESCRIZIONE [--data D] [--non-addebitare]` | spesa di commessa |
+| `assegna CODICE... [--commessa C] [--attivita A] [--tipo TIPO]` | sposta sessioni intere, o ne cambia attività e tipo |
+| `revisione C [--nota T] [--data D]` | apre un giro di revisione |
+| `revisione C --chiudi [--data D]` | lo chiude; la data è l'ultimo giorno compreso |
+| `descrivi C DATA "TESTO"` | testo della giornata; senza testo lo toglie |
+| `elimina NUMERO` | toglie una voce inserita a mano |
+| `importa FILE` | chat esportate da claude.ai o ChatGPT (`conversations.json` o `.zip`) |
+| `attiva [--ogni ORE]` / `attiva --togli` | raccolta e cruscotto periodici a cura del sistema, anche a strumenti chiusi |
+| `automatico` | chiamato dagli hook del plugin: saluta e avvia il giro in sottofondo |
+| `lavora` | il giro in sottofondo: raccolta, cruscotto, analisi se serve |
+| `evento utente\|ia --strumento NOME` | per gli hook di altri strumenti |
+
+Tipi: `lavoro`, `revisione`, `extra` (fuori dalle consegne), `correzione` e `non fatturabile` (restano solo nel registro).
+
+## Commessa
+
+`commessa NOME` con una o più opzioni:
+
+| Opzione | Significato |
+|---|---|
+| `--cliente TESTO` | nome sui documenti |
+| `--criterio ore\|prodotto\|entrambi` | da cosa nasce il prezzo |
+| `--prezzo N` / `--senza-prezzo` | prezzo concordato per le consegne, oppure ritorno al loro valore |
+| `--ore-previste N` | ore che prevedi di dedicarci: servono agli avvisi e alla soglia interna |
+| `--revisioni-incluse N` | giri compresi nel prezzo |
+| `--scadenza DATA` | giorno di consegna |
+| `--stato "in corso\|in attesa\|conclusa"` | le commesse concluse escono dal cruscotto principale |
+| `--tariffa N` | diversa da quella generale |
+| `--interna sì` | lavoro tuo, non si fattura |
+| `--ritenuta no` | il cliente non trattiene la ritenuta d'acconto |
+| `--cartella PERCORSO` | le sessioni aperte lì dentro vanno su questa commessa; si può ripetere |
+| `--parola TESTO` | lo stesso per le chat con quella parola nel titolo; si può ripetere |
+| `--logo FILE`, `--studio TESTO`, `--recapiti TESTO` | intestazione diversa da quella generale |
+| `--elimina` | toglie le impostazioni, non le ore |
+
+## Impostazioni generali
+
+`imposta CHIAVE VALORE`
+
+| Chiave | Partenza | Significato |
+|---|---|---|
+| `studio` | | nome dell'azienda o del professionista |
+| `recapiti` | | indirizzo, email, partita IVA: righe separate da `\|` |
+| `logo` | | file PNG, JPG, SVG, WebP o GIF fino a 2 MB; `no` per toglierlo |
+| `colore` | #0f5c6e | colore di titoli e cruscotto, scurito o schiarito se serve per leggerlo |
+| `criterio` | ore | criterio delle commesse nuove |
+| `tariffa` | 0 | €/ora |
+| `abbonamenti_mensili` | 0 | costo totale al mese degli strumenti IA |
+| `addebita_ia` | sì | con il criterio `ore` aggiunge la quota abbonamenti |
+| `pausa_max_min` | 15 | pausa più lunga che conta ancora come lavoro |
+| `presidio_max_min` | 10 | minuti per richiesta in cui stai seguendo l'IA |
+| `margine_min` | 2 | minuti per scrivere la prima richiesta e leggere l'ultima risposta |
+| `arrotonda_min` | 15 | passo delle ore fatturabili per giornata; 0 per non arrotondare |
+| `regime` | nessuno | `ordinario`, `forfettario`, `nessuno` |
+| `cassa` | nessuna | nome della cassa (`Inarcassa`, `Cassa Forense`…), `inps` o `nessuna` |
+| `aliquota_cassa`, `aliquota_iva`, `aliquota_ritenuta` | 4%, 22%, 20% | da cambiare secondo il caso |
+| `ritenuta` | sì | `no` per le società e per chi lavora con privati |
+| `nota_ia` | no | riga sull'uso dell'IA in offerta e rendiconto |
+| `valuta` | € | simbolo |
+| `analisi` | sì | `no` per spegnere l'analisi automatica |
+| `analisi_con` | | `claude`, `codex` o `gemini` per farla fare sempre allo stesso; `stesso` per tornare allo strumento che ha ricevuto la richiesta |
+| `saluto` | sì | riepilogo una volta al giorno all'apertura dello strumento |

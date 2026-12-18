@@ -1,0 +1,232 @@
+"""Cruscotto: una pagina sola, aggiornata a ogni raccolta, con ogni commessa giorno per giorno."""
+
+from __future__ import annotations
+
+import json
+import os
+from collections import defaultdict
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+from . import analysis, branding, pricing, product, report
+from . import hours as hr
+from .attribution import UNASSIGNED
+from .storage import data_dir, project_settings
+
+TEMPLATE = Path(__file__).with_name("cruscotto.html")
+CHART_DAYS = 30
+JOURNAL_DAYS = 60
+STILL_AFTER = 10
+DEADLINE_SOON = 7
+
+
+def output_path() -> Path:
+    return data_dir() / "cruscotto.html"
+
+
+def _journal(project: str, days: list, store: dict, entries: dict, settings: dict) -> list:
+    """Il giornale della commessa: cosa si è fatto, un giorno per riga, dal più recente."""
+    grouped = defaultdict(list)
+    for item in days:
+        grouped[item.day].append(item)
+    delivered = defaultdict(list)
+    for item in product.load(entries, project)["consegne"]:
+        if item["data_consegna"]:
+            delivered[date.fromisoformat(item["data_consegna"])].append(item["nome"])
+    rows = []
+    for day in sorted(set(grouped) | set(delivered), reverse=True)[:JOURNAL_DAYS]:
+        items = grouped.get(day, [])
+        kinds = [report.kind_label(item, settings) for item in items if item.kind != hr.WORK]
+        rows.append(
+            {
+                "data": day.isoformat(),
+                "ore": round(sum(item.total_ms for item in items) / hr.HOUR, 2),
+                "attivita": report.day_description(project, day, items, store, entries, True) if items else "",
+                "tipi": sorted(set(kinds)),
+                "consegne": delivered.get(day, []),
+            }
+        )
+    return rows
+
+
+def _activities(project: str, owned: list, card: dict, rate: float, today: date) -> list:
+    """Una riga per attività: ore da un lato, consegna dall'altro, unite dal nome."""
+    monday = today - timedelta(days=today.weekday())
+    week = {item["nome"].lower(): item["ore"] for item in hr.activity_totals(owned, project, monday, today)}
+    rows = {}
+    for item in hr.activity_totals(owned, project):
+        rows[item["nome"].lower()] = {
+            "nome": item["nome"],
+            "dettaglio": "",
+            "ore": round(item["ore"], 2),
+            "ore_settimana": round(week.get(item["nome"].lower(), 0.0), 2),
+            "richieste": item["richieste"],
+            "ultima": item["al"].isoformat(),
+            "stato": "",
+            "data": "",
+            "importo": None,
+        }
+    for item in card["consegne"]:
+        row = rows.setdefault(
+            item["nome"].lower(),
+            {"nome": item["nome"], "ore": 0.0, "ore_settimana": 0.0, "richieste": 0, "ultima": ""},
+        )
+        row.update(
+            {
+                "nome": item["nome"],
+                "dettaglio": item["dettaglio"],
+                "stato": item["stato"],
+                "data": item["data_consegna"],
+                "importo": product.item_amount(item, rate),
+            }
+        )
+    return sorted(rows.values(), key=lambda row: (-row["ore"], row["nome"].lower()))
+
+
+def _alerts(summary: dict, settings: dict, today: date) -> list:
+    """Cosa richiede attenzione: (gravità, testo)."""
+    if summary["stato"] != "in corso" or summary["interno"]:
+        if summary["stato"] == "conclusa" and (summary["da_fatturare"] or 0) > 0.5:
+            return [["attenzione", "Conclusa, ma con importi ancora da fatturare"]]
+        return []
+    alerts = []
+    complete = summary["consegne_totali"] and summary["consegne_fatte"] == summary["consegne_totali"]
+    if settings["scadenza"] and not complete:
+        left = (date.fromisoformat(settings["scadenza"]) - today).days
+        if left < 0:
+            alerts.append(["critico", f"Scaduta da {-left} {'giorno' if left == -1 else 'giorni'}"])
+        elif left <= DEADLINE_SOON:
+            when = "oggi" if left == 0 else "domani" if left == 1 else f"tra {left} giorni"
+            alerts.append(["attenzione", f"Scade {when}"])
+    planned = settings["ore_previste"]
+    if planned:
+        used = summary["ore_totali"] / planned
+        if used > 1:
+            alerts.append(["critico", f"Superate le ore previste ({report.quantity(round(used * 100))}%)"])
+        elif used >= 0.8 and not complete:
+            alerts.append(["attenzione", f"Ore previste usate al {report.quantity(round(used * 100))}%"])
+    if summary["criterio"] != pricing.BY_HOURS:
+        if summary["prezzo"] is None:
+            alerts.append(["attenzione", "Manca il prezzo delle consegne"])
+        elif summary["resa"] is not None and summary["resa"] < settings["tariffa"]:
+            alerts.append(["critico", "Il prezzo rende meno della tua tariffa"])
+        if summary["criterio"] == pricing.BY_PRODUCT and summary["ore_extra"] > 0:
+            alerts.append(["attenzione", f"{report.number(summary['ore_extra'])} ore extra fuori dal prezzo"])
+    if summary["revisioni_fatte"] > (settings["revisioni_incluse"] or 0) and settings["revisioni_incluse"] is not None:
+        alerts.append(["attenzione", "Revisioni oltre quelle comprese"])
+    if complete and (summary["da_fatturare"] or 0) > 0.5:
+        alerts.append(["attenzione", "Lavoro completo: puoi fatturare"])
+    if not complete and summary["ultima_attivita"]:
+        idle = (today - date.fromisoformat(summary["ultima_attivita"])).days
+        if idle >= STILL_AFTER:
+            alerts.append(["nota", f"Ferma da {idle} giorni"])
+    return alerts
+
+
+def _summary(project: str, days: list, store: dict, entries: dict, config: dict, today: date) -> dict:
+    settings = project_settings(config, project)
+    owned = [item for item in days if item.project == project]
+    card = product.load(entries, project)
+    advice = pricing.advice(days, entries, config, project)
+    pending = pricing.to_invoice(days, entries, config, project)
+    per_day = defaultdict(float)
+    for item in owned:
+        per_day[item.day] += item.total_ms / hr.HOUR
+    monday = today - timedelta(days=today.weekday())
+    done, total = product.progress(card)
+    revisions = [item for item in entries["revisioni"] if item["progetto"] == project]
+    price = None
+    if not settings["interno"]:
+        base = pricing.statement(days, entries, config, project, None, None)
+        if settings["criterio"] == pricing.BY_HOURS or base["prezzo_prodotto"]:
+            price = base["compenso"]
+    active_days = [day for day, amount in per_day.items() if amount > 0]
+    summary = {
+        "nome": project,
+        "cliente": settings["cliente"],
+        "stato": settings["stato"],
+        "interno": settings["interno"],
+        "criterio": settings["criterio"],
+        "scadenza": settings["scadenza"],
+        "descrizione": card["descrizione"],
+        "ore_oggi": round(per_day.get(today, 0.0), 2),
+        "ore_settimana": round(sum(amount for day, amount in per_day.items() if monday <= day <= today), 2),
+        "ore_totali": round(sum(per_day.values()), 2),
+        "ore_extra": round(advice["ore_extra"], 2),
+        "ore_previste": settings["ore_previste"],
+        "ultima_attivita": max(active_days).isoformat() if active_days else "",
+        "attivita": _activities(project, owned, card, settings["tariffa"], today),
+        "consegne_fatte": done,
+        "consegne_totali": total,
+        "prezzo": price,
+        "fatturato": pricing.billed_total(entries, project),
+        "da_fatturare": pending["da_fatturare"],
+        "spese": pricing.money(sum(entry["importo"] for entry in entries["spese"] if entry["progetto"] == project)),
+        "resa": advice["resa_oraria"],
+        "tariffa": settings["tariffa"],
+        "revisioni_fatte": len(revisions),
+        "revisioni_incluse": settings["revisioni_incluse"],
+        "revisione_aperta": next((item["nota"] or f"Revisione {item['numero']}" for item in revisions if item.get("al") is None), ""),
+        "serie": [
+            round(per_day.get(today - timedelta(days=offset), 0.0), 2) for offset in range(CHART_DAYS - 1, -1, -1)
+        ],
+        "giornale": _journal(project, owned, store, entries, settings),
+    }
+    summary["avvisi"] = _alerts(summary, settings, today)
+    return summary
+
+
+def alerts_of(names: list, days: list, store: dict, entries: dict, config: dict) -> list:
+    """Avvisi importanti di tutte le commesse, per il saluto del mattino."""
+    found = []
+    today = date.today()
+    for name in names:
+        for level, text in _summary(name, days, store, entries, config, today)["avvisi"]:
+            if level != "nota":
+                found.append((0 if level == "critico" else 1, f"{name}, {text[0].lower()}{text[1:]}"))
+    return [text for _level, text in sorted(found)]
+
+
+def build_data(names: list, days: list, store: dict, entries: dict, config: dict) -> dict:
+    today = date.today()
+    projects = [_summary(name, days, store, entries, config, today) for name in names]
+    weight = {"critico": 0, "attenzione": 1, "nota": 2}
+
+    def order(item: dict) -> tuple:
+        open_first = 0 if item["stato"] == "in corso" else 1
+        worst = min((weight[alert[0]] for alert in item["avvisi"]), default=3)
+        recent = item["ultima_attivita"] or "0000"
+        return open_first, item["interno"], worst, [-ord(character) for character in recent]
+
+    projects.sort(key=order)
+    unassigned = sum(item.total_ms for item in days if item.project == UNASSIGNED) / hr.HOUR
+    return {
+        "aggiornato": datetime.now().strftime("%d/%m/%Y %H:%M"),
+        "oggi": today.isoformat(),
+        "studio": config["studio"],
+        "valuta": config["valuta"],
+        "senza_commessa": round(unassigned, 2),
+        "proposte": [
+            {"id": item["id"], "commessa": item["commessa"], "testo": analysis.describe_proposal(item), "perche": item["perche"]}
+            for item in analysis.open_proposals(entries, config)
+        ],
+        "commesse": projects,
+    }
+
+
+def write(names: list, days: list, store: dict, entries: dict, config: dict, target: Path | None = None) -> Path:
+    data = build_data(names, days, store, entries, config)
+    # Un nome che contiene </script> non deve chiudere il blocco dei dati.
+    payload = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
+    logo = branding.logo_uri(config["logo"])
+    page = TEMPLATE.read_text(encoding="utf-8")
+    page = page.replace("%COLORE_CHIARO%", branding.readable(config["colore"], "#ffffff"))
+    page = page.replace("%COLORE_SCURO%", branding.readable(config["colore"], "#1a1f24"))
+    page = page.replace("%LOGO%", f'<img src="{logo}" alt="">' if logo else "")
+    page = page.replace("%DATI%", payload)
+    target = target or output_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(f"{target.name}.{os.getpid()}.tmp")
+    temporary.write_text(page, encoding="utf-8")
+    os.replace(temporary, target)
+    return target

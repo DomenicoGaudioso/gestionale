@@ -1,0 +1,26 @@
+name: Collaudo
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+        python: ["3.9", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m unittest discover tests
+      - name: Lavoro periodico del sistema
+        shell: bash
+        run: |
+          python skills/gestionale/scripts/gestionale.py attiva
+          python skills/gestionale/scripts/gestionale.py stato
+          python skills/gestionale/scripts/gestionale.py attiva --togli

@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.venv/
+
+# Dati personali: il registro non va mai nella repo
+.gestionale/
+impostazioni.json
+sessioni.json
+voci.json
+documenti/
+loghi/
+/cruscotto.html
+eventi/
+conversations*.json
+*.bak

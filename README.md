@@ -1,0 +1,116 @@
+# Gestionale
+
+Il gestionale delle commesse che **si compila da solo mentre lavori con l'IA**.
+
+Lavori come sempre, in Claude Code, Codex, Gemini CLI o altri strumenti. Il gestionale legge i registri che questi salvano sul computer, capisce su quale commessa e su quale attività stavi lavorando, conta le ore di ognuna e prepara offerta e rendiconto con il tuo logo. Non c'è nessun cronometro da avviare e nessun modulo da riempire.
+
+Va bene per qualsiasi mestiere: progettazione, software, grafica, consulenza, testi, formazione.
+
+*English: Gestionale is a job-management tool that fills itself in while you work with AI agents. It reads local session logs, recognises each job and task, tracks the time, and builds branded quotes, reports and a daily dashboard. Standard-library Python. The interface is in Italian.*
+
+![Cruscotto delle commesse](docs/cruscotto-esempio.png)
+
+## Cosa succede da solo
+
+1. **Riconosce commesse e attività.** Richiesta per richiesta: in una stessa sessione puoi passare dalla relazione al sito e dal sito al preventivo, e ogni cosa finisce al suo posto.
+2. **Conta le ore** di ogni attività, comprese quelle delle sessioni già presenti sul computer.
+3. **Scrive il giornale**: cosa è stato fatto ogni giorno, in parole adatte a un rendiconto.
+4. **Propone ciò che non può decidere**: cliente, scadenza, revisione chiesta, spesa, consegna avvenuta. Rispondi «conferma tutte» oppure «scarta la 3».
+5. **Ti saluta una volta al giorno** con il lavoro del giorno prima, le scadenze e ciò che puoi fatturare.
+
+E quando ti serve: offerta, rendiconto e prospetto di fattura, con logo, recapiti e colore dell'azienda o del professionista.
+
+<img src="docs/offerta-esempio.png" alt="Esempio di offerta con logo" width="460">
+
+## Installazione
+
+Serve Python 3.9 o più recente. Non ci sono pacchetti da installare.
+
+**Claude Code**
+```
+/plugin marketplace add DomenicoGaudioso/gestionale
+/plugin install gestionale@gestionale
+```
+
+**Codex**
+```
+codex plugin marketplace add DomenicoGaudioso/gestionale
+codex plugin add gestionale@gestionale
+```
+Al primo avvio Codex chiede di approvare gli automatismi del plugin: scegli «Trust all and continue».
+
+**Gemini CLI**
+```
+gemini extensions install https://github.com/DomenicoGaudioso/gestionale
+```
+
+**Cursor, GitHub Copilot, Cline, Windsurf, Kimi Code, Qwen Code, OpenCode e altri** (serve Node.js)
+```
+npx skills add DomenicoGaudioso/gestionale --global
+```
+Poi chiedi una volta «attiva il gestionale»: la raccolta viene affidata al sistema operativo e gira ogni ora, qualunque strumento tu usi.
+
+Se usi più strumenti puoi installarlo su tutti: il registro è uno solo, in `.gestionale` nella tua cartella utente.
+
+## Uso
+
+Chiedi a parole tue:
+
+- «Quanto tempo su ogni attività questa settimana?»
+- «Cosa devo confermare?»
+- «Quanto posso chiedere per la relazione?»
+- «Prepara l'offerta con il mio logo»
+- «Quello di ieri era per il sito nuovo, non per il muro»
+- «Apri il cruscotto»
+- «Quanto mi resta da fatturare?»
+
+Tutti i comandi sono in [comandi.md](skills/gestionale/references/comandi.md). Funzionano anche senza IA: `python skills/gestionale/scripts/gestionale.py cruscotto --apri`.
+
+## Scegli tu il criterio
+
+Ogni commessa ha il suo, e si cambia quando vuoi.
+
+| Criterio | Il prezzo nasce da | Esempio |
+|---|---|---|
+| Prodotto | ciò che consegni | progetto, marchio, programma |
+| Ore | il tempo che dedichi | assistenza, consulenza, lezioni |
+| Entrambi | le consegne, più le ore fuori dall'accordo | brochure più servizio fotografico |
+
+Con il criterio del prodotto il cliente vede cosa riceve e a che prezzo. Le ore restano un dato tuo, utile per sapere quanto rende il lavoro. I calcoli sono spiegati in [metodo.md](skills/gestionale/references/metodo.md).
+
+Il prospetto di fattura segue le regole italiane: regime ordinario e forfettario, cassa professionale o INPS, IVA, ritenuta e bollo. È indicativo: verificalo con il tuo commercialista.
+
+## Con quali strumenti
+
+| Strumento | Legge le ore | Automatismi del plugin | Capisce le attività da solo | Provato con |
+|---|---|---|---|---|
+| Claude Code (terminale) | sì | sì | sì | 2.1.352 |
+| Codex | sì | sì | sì | 0.179.0 |
+| Gemini CLI | sì | sì | sì | 0.74.1 |
+| GitHub Copilot CLI | sì | con `attiva` | dagli indizi ¹ | 1.0.128 |
+| Qwen Code | sì | con `attiva` | dagli indizi ¹ | 0.30.6 |
+| Kimi Code | sì | con `attiva` | dagli indizi ¹ | 2.9.1 |
+| OpenCode | sì | con `attiva` | dagli indizi ¹ | 1.19.6 |
+| Cursor, Cline, Windsurf | con un [hook](docs/aggiungere-uno-strumento.md) | con `attiva` | dagli indizi ¹ | eventi di prova |
+| Chat di claude.ai e ChatGPT | con `importa` sul file esportato | | dagli indizi ¹ | file di prova |
+
+¹ Nome del ramo, numero del ticket, file modificati. Per capire anche il testo delle richieste: chiedi all'assistente di fare l'analisi, oppure `imposta analisi_con claude` (o `codex`, `gemini`) se hai uno di questi programmi.
+
+Di norma Claude Code cancella i registri dopo 30 giorni. Il gestionale li raccoglie a ogni sessione, quindi le ore restano.
+
+## Dati, riservatezza e consumo
+
+- **Il registro resta sul tuo computer**, in `.gestionale` nella cartella utente. Il gestionale non ha un server e il suo codice non apre connessioni di rete.
+- **L'analisi automatica usa il tuo abbonamento.** Le richieste nuove vengono rilette da un modello veloce dello stesso strumento che le ha ricevute: quelle fatte a Claude tornano a Claude, quelle fatte a Codex a Codex. Se scegli `analisi_con`, vanno tutte allo strumento scelto.
+- **Cosa legge l'analisi**: i primi 160 caratteri di ogni richiesta, i nomi dei file toccati, i nomi delle attività. Mai il contenuto dei file.
+- **Quanto consuma**: un giro ogni tre ore al massimo, solo se ci sono richieste nuove. Parte senza strumenti e non può modificare nulla.
+- **Per spegnerla**: «spegni l'analisi automatica», oppure `imposta analisi no`. Ore e attività continuano a essere riconosciute dagli indizi.
+- **Cosa viene salvato**: per ogni richiesta i primi 160 caratteri e i file toccati. Compaiono nel cruscotto e nella scheda interna, mai nei documenti per il cliente.
+- Fai una copia di `.gestionale`: è la base delle tue fatture. Non caricarla in una repo pubblica. Per spostarla imposta la variabile `GESTIONALE_HOME`.
+
+## Contribuire
+
+- Aggiungere uno strumento: [docs/aggiungere-uno-strumento.md](docs/aggiungere-uno-strumento.md).
+- Collaudo: `python -m unittest discover tests`.
+
+Licenza [MIT](LICENSE): puoi usarlo, modificarlo e ridistribuirlo, anche per lavoro.
