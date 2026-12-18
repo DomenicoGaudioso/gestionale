@@ -107,17 +107,21 @@ def _alerts(summary: dict, settings: dict, today: date) -> list:
             alerts.append(["critico", plural("Overdue by 1 day", "Overdue by {n} days", -left)])
         elif left <= DEADLINE_SOON:
             alerts.append(["attenzione", _due(left)])
-    planned = settings["ore_previste"]
-    if planned:
-        used = summary["ore_totali"] / planned
-        if used > 1:
-            alerts.append(["critico", t("Over the planned hours ({percent}%)", percent=quantity(round(used * 100)))])
-        elif used >= 0.8 and not complete:
-            alerts.append(["attenzione", t("{percent}% of the planned hours used", percent=quantity(round(used * 100)))])
+    budget = summary["consuntivo"]
+    alerts += [["critico", text] for text in budget["frasi"]]
+    if budget["ore_limite"] and not budget["ore_oltre"] and not complete:
+        used = budget["ore_usate"] / budget["ore_limite"]
+        if used >= 0.8:
+            percent = quantity(round(used * 100))
+            if budget["ore_previste"]:
+                alerts.append(["attenzione", t("{percent}% of the planned hours used", percent=percent)])
+            else:
+                alerts.append(["attenzione", t("{percent}% of the hours the price covers used", percent=percent)])
     if summary["criterio"] != pricing.BY_HOURS:
         if summary["prezzo"] is None:
-            alerts.append(["attenzione", t("The deliverables have no price")])
-        elif summary["resa"] is not None and summary["resa"] < settings["tariffa"]:
+            # Può essere normale: a volte l'importo si conosce solo alla fine.
+            alerts.append(["nota", t("The deliverables have no price")])
+        elif summary["resa"] is not None and summary["resa"] < settings["tariffa"] * 0.98 and not budget["esiti"]:
             alerts.append(["critico", t("The price yields less than your rate")])
         if summary["criterio"] == pricing.BY_PRODUCT and summary["ore_extra"] > 0:
             alerts.append(["attenzione", t("{n} extra hours outside the price", n=report.number(summary["ore_extra"]))])
@@ -149,6 +153,8 @@ def _summary(project: str, days: list, store: dict, entries: dict, config: dict,
         base = pricing.statement(days, entries, config, project, None, None)
         if settings["criterio"] == pricing.BY_HOURS or base["prezzo_prodotto"]:
             price = base["compenso"]
+    budget = pricing.review(days, entries, config, project)
+    budget["frasi"] = pricing.review_texts(budget)
     active_days = [day for day, amount in per_day.items() if amount > 0]
     summary = {
         "nome": project,
@@ -163,6 +169,7 @@ def _summary(project: str, days: list, store: dict, entries: dict, config: dict,
         "ore_totali": round(sum(per_day.values()), 2),
         "ore_extra": round(advice["ore_extra"], 2),
         "ore_previste": settings["ore_previste"],
+        "consuntivo": budget,
         "ultima_attivita": max(active_days).isoformat() if active_days else "",
         "attivita": _activities(project, owned, card, settings["tariffa"], today),
         "consegne_fatte": done,

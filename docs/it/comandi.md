@@ -16,7 +16,7 @@ Periodo, dove indicato: `--oggi`, `--settimana`, `--mese`, `--mese 2026-11`, `--
 | `attivita C --rinomina "DA" "A"` | cambia nome; se il nuovo esiste già le unisce. Vale anche per il futuro |
 | `attivita C --sposta "ATTIVITÀ" "COMMESSA"` | porta l'attività su un'altra commessa, anche per il futuro |
 | `proposte [--json]` | ciò che aspetta una conferma, con il numero |
-| `conferma NUMERO...` o `conferma tutte` | accetta: cliente, scadenza, revisione, spesa o consegna vengono registrati |
+| `conferma NUMERO...` o `conferma tutte` | accetta: cliente, scadenza, revisione, spesa, incasso o consegna vengono registrati |
 | `scarta NUMERO...` o `scarta tutte` | rifiuta; la stessa proposta non torna |
 | `analisi [--tutto]` | dà subito un nome ai lavori nuovi; con `--tutto` anche a quelli più vecchi di un mese |
 | `analisi --domanda` | stampa istruzioni e materiale, perché risponda l'IA in uso |
@@ -68,10 +68,12 @@ Una consegna vale `prezzo × quantita`. Senza prezzo vale `ore_riferimento × qu
 | Comando | Cosa fa |
 |---|---|
 | `prezzo C [--json]` | compenso secondo ore, prodotto ed entrambi; soglia interna e resa |
+| `consuntivo [C] [--json]` | preventivo contro lavoro svolto: ore oltre, causa, resa; con due o più commesse finite, quanto correggere la prossima stima |
 | `offerta C [--validita 30] [--con-prezzi] [--lingua L] [--uscita CARTELLA]` | offerta per il cliente |
 | `rendiconto C [--con-prezzi] [--con-ore] [--interno] [--lingua L] [--uscita CARTELLA]` | documento a lavoro svolto, o scheda riservata |
 | `fattura C [--al DATA] [--importo N --spese N]` | prospetto con cassa, IVA, ritenuta |
 | `fatturato C IMPORTO [--fino-a D] [--numero N] [--data D]` | segna una fattura emessa, senza cassa e IVA |
+| `incasso C IMPORTO [--saldo] [--data D] [--nota T]` | segna quanto è entrato, senza cassa e IVA; `--saldo` chiude la commessa e mostra la resa effettiva |
 
 Con il criterio `ore` il rendiconto parte dal giorno dopo l'ultima fattura e accetta un periodo; `--tutto` ricomincia dall'inizio. Con gli altri criteri mostra tutta la commessa e toglie il già fatturato.
 
@@ -83,7 +85,7 @@ Con il criterio `ore` il rendiconto parte dal giorno dopo l'ultima fattura e acc
 | `riepilogo [--commessa C] [periodo] [--json]` | ore, spese e importi per commessa |
 | `giornate [--commessa C] [periodo]` | ore giorno per giorno, con l'attività |
 | `sessioni [--commessa C] [--senza-commessa] [periodo]` | sessioni raccolte, con il codice |
-| `voci [--commessa C]` | ore, spese, revisioni e fatture inserite a mano, con il numero |
+| `voci [--commessa C]` | ore, spese, revisioni, fatture e incassi inseriti a mano, con il numero |
 | `stato` | cartella dei dati, ultima raccolta, impostazioni, cose da capire, token usati nel mese, ultimo problema |
 
 ## Registrare
@@ -126,7 +128,7 @@ Tipi: `lavoro`, `revisione`, `extra` (fuori dalle consegne), `correzione` e `non
 | `--lingua CODICE` | lingua dei documenti per questo cliente |
 | `--criterio ore\|prodotto\|entrambi` | da cosa nasce il prezzo |
 | `--prezzo N` / `--senza-prezzo` | prezzo concordato per le consegne, oppure ritorno al loro valore |
-| `--ore-previste N` | ore che prevedi di dedicarci: servono agli avvisi e alla soglia interna |
+| `--ore-previste N` | ore che prevedi di dedicarci: servono agli avvisi, alla soglia interna e al consuntivo |
 | `--revisioni-incluse N` | giri compresi nel prezzo |
 | `--scadenza DATA` | giorno di consegna |
 | `--stato "in corso\|in attesa\|conclusa"` | le commesse concluse escono dal cruscotto principale |

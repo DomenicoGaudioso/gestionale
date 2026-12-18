@@ -74,6 +74,7 @@ DEFAULT_ENTRIES = {
     "spese": [],
     "revisioni": [],
     "fatture": [],
+    "incassi": [],
     "descrizioni": {},
     "descrizioni_auto": {},
     "sessioni": {},

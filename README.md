@@ -19,7 +19,7 @@ It suits any trade: engineering, software, design, consulting, writing, training
 1. **It recognises jobs and activities**, request by request: in one session you can go from the report to the website and from the website to the quote, and each thing lands in its place.
 2. **It counts the hours** of every activity, including those of the sessions already on your computer.
 3. **It keeps the journal**: the activities of each day, ready for a work statement.
-4. **It proposes what it cannot decide**: client, deadline, requested revision, expense, delivery. Answer "confirm all" or "discard number 3".
+4. **It proposes what it cannot decide**: client, deadline, requested revision, expense, payment, delivery. Answer "confirm all" or "discard number 3".
 5. **It greets you once a day** with the previous day's work, the deadlines and what you can invoice.
 
 All this costs [few tokens, or none](#how-many-tokens-it-uses).
@@ -96,6 +96,15 @@ Each job has its own basis, and you can change it at any time.
 When pricing by product the client sees what they get and at what price. Hours stay yours, useful to know how much the job yields. The calculations are explained in [method.md](skills/gestionale/references/method.md).
 
 The invoice breakdown handles one tax on the total (`tax_scheme simple`) or the Italian schemes, with pension fund, VAT and withholding tax. It is indicative: check it with your accountant.
+
+## Over budget, or was the quote wrong?
+
+When a job goes over, Gestionale tells you which of the two happened:
+
+- **Wrong quote**: the price did not cover the planned hours, or the planned work took more of them. To correct in the next one.
+- **Over budget**: the hours in excess come from revisions, extras and fixes that were not in the quote.
+
+It warns you at 80% of the hours, while there is still time to talk to the client. If the amount is known only at the end, record the payment and see what the job really yielded. After two finished jobs it also tells you how much to correct your estimates. Just ask: "did I go over, or was my quote wrong?".
 
 ## With which tools
 

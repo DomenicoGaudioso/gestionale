@@ -19,7 +19,7 @@ Va bene per qualsiasi mestiere: progettazione, software, grafica, consulenza, te
 1. **Riconosce commesse e attività.** Richiesta per richiesta: in una stessa sessione puoi passare dalla relazione al sito e dal sito al preventivo, e ogni cosa finisce al suo posto.
 2. **Conta le ore** di ogni attività, comprese quelle delle sessioni già presenti sul computer.
 3. **Tiene il giornale**: le attività di ogni giorno, pronte per un rendiconto.
-4. **Propone ciò che non può decidere**: cliente, scadenza, revisione chiesta, spesa, consegna avvenuta. Rispondi «conferma tutte» oppure «scarta la 3».
+4. **Propone ciò che non può decidere**: cliente, scadenza, revisione chiesta, spesa, incasso, consegna avvenuta. Rispondi «conferma tutte» oppure «scarta la 3».
 5. **Ti saluta una volta al giorno** con il lavoro del giorno prima, le scadenze e ciò che puoi fatturare.
 
 Tutto questo costa [pochi token, o nessuno](#quanti-token-consuma).
@@ -96,6 +96,15 @@ Ogni commessa ha il suo, e si cambia quando vuoi.
 Con il criterio del prodotto il cliente vede cosa riceve e a che prezzo. Le ore restano un dato tuo, utile per sapere quanto rende il lavoro. I calcoli sono spiegati in [metodo.md](docs/it/metodo.md).
 
 Il prospetto di fattura segue le regole italiane: regime ordinario e forfettario, cassa professionale o INPS, IVA, ritenuta e bollo. Per chi lavora altrove c'è `regime semplice`, con una sola imposta. È indicativo: verificalo con il tuo commercialista.
+
+## Budget sforato o preventivo sbagliato?
+
+Quando una commessa va oltre, il gestionale ti dice quale delle due cose è successa:
+
+- **Preventivo sbagliato**: il prezzo non copriva le ore previste, o il lavoro previsto ne ha chieste di più. Da correggere nel prossimo.
+- **Budget sforato**: le ore in più vengono da revisioni, extra e correzioni che nel preventivo non c'erano.
+
+Ti avvisa all'80% delle ore, quando c'è ancora tempo per parlarne con il cliente. Se l'importo si conosce solo alla fine, segni l'incasso e vedi quanto ha reso davvero. Dopo due commesse finite ti dice anche di quanto correggere le stime. Basta chiedere: «ho sforato o avevo sbagliato il preventivo?».
 
 ## Con quali strumenti
 

@@ -1101,6 +1101,8 @@ def command_voci(options) -> None:
         rows.append([entry["id"], day, entry["progetto"], t("revision {n}", n=entry["numero"]), state, entry["nota"]])
     for entry in entries["fatture"]:
         rows.append([entry["id"], entry["data"], entry["progetto"], t("invoice"), number(entry["importo"]), entry["numero"]])
+    for entry in entries["incassi"]:
+        rows.append([entry["id"], entry["data"], entry["progetto"], t("payment"), number(entry["importo"]), entry["nota"]])
     if options.commessa:
         rows = [row for row in rows if options.commessa.lower() in row[2].lower()]
     if not rows:
@@ -1112,7 +1114,7 @@ def command_voci(options) -> None:
 
 def command_elimina(options) -> None:
     def action(entries):
-        for group in ("ore", "spese", "revisioni", "fatture"):
+        for group in ("ore", "spese", "revisioni", "fatture", "incassi"):
             for entry in entries[group]:
                 if entry["id"] == options.voce:
                     entries[group].remove(entry)
@@ -1228,6 +1230,32 @@ def command_fatturato(options) -> None:
     print(t("Invoice {number}: {amount} on {job}, hours covered up to {covered}.", number=entry['numero'] or entry['id'], amount=number(entry['importo']), job=project, covered=covered))
 
 
+def command_incasso(options) -> None:
+    """Quanto è entrato davvero. A volte è l'unico importo che si conosce, e solo alla fine."""
+    project = existing_project(options.commessa)
+    if options.importo <= 0:
+        raise GestionaleError(t("The amount must be more than zero."))
+    with storage.locked():
+        entries = storage.load_entries()
+        entry = analysis.record_income(entries, project, pricing.money(options.importo), options.data.isoformat(), options.nota or "")
+        storage.save_entries(entries)
+        if options.saldo:
+            config = storage.load_config()
+            config["progetti"].setdefault(project, {})["stato"] = pricing.CLOSED
+            storage.save_config(config)
+    workspace = Workspace(refresh=False)
+    total = pricing.received_total(workspace.entries, project)
+    print(t("Payment {id}: {amount} on {job}, {total} in all.", id=entry["id"], amount=number(entry["importo"]), job=project, total=number(total)))
+    if not options.saldo:
+        print(t("When it is the last one add {option}: the job is closed and you see how much it really yielded.", option="--saldo" if terms.italian() else "--final"))
+        return
+    result = pricing.review(workspace.days, workspace.entries, workspace.config, project)
+    if result["resa_oraria"] is not None:
+        print(t("Job closed. Actual yield: {amount} per hour.", amount=report.euro(result["resa_oraria"], workspace.config)))
+    for text in pricing.review_texts(result):
+        print(f"- {text}")
+
+
 def command_prezzo(options) -> None:
     workspace = Workspace(refresh=not options.fermo)
     config = workspace.config
@@ -1265,6 +1293,63 @@ def command_prezzo(options) -> None:
     line(t("Internal threshold: not worth it below"), result["soglia_interna"])
     if result["resa_oraria"] is not None and criterion != pricing.BY_HOURS:
         line(t("Yield per hour worked"), result["resa_oraria"])
+
+
+def command_consuntivo(options) -> None:
+    """Preventivo contro consuntivo, commessa per commessa, e cosa imparare per il prossimo."""
+    workspace = Workspace(refresh=not options.fermo)
+    config = workspace.config
+    names = [workspace.resolve(options.commessa)] if options.commessa else workspace.projects()
+    found = []
+    missing = []
+    for name in names:
+        settings = storage.project_settings(config, name)
+        result = pricing.review(workspace.days, workspace.entries, config, name)
+        if result["ore_limite"]:
+            done, total = product.progress(product.load(workspace.entries, name))
+            finished = settings["stato"] == "conclusa" or bool(total and done == total)
+            found.append({**result, "stato": settings["stato"], "finita": finished})
+        elif not settings["interno"] and result["ore_usate"]:
+            missing.append(name)
+    if options.json:
+        print_json(found)
+        return
+    if found:
+        rows = []
+        for item in found:
+            limit = number(item["ore_limite"], 1) + ("" if item["ore_previste"] else " *")
+            verdict = "; ".join(pricing.review_texts(item)) or (t("Within the quote") if item["finita"] else t("Within the quote so far"))
+            earned = report.euro(item["resa_oraria"], config) if item["resa_oraria"] is not None else "—"
+            rows.append([item["progetto"], limit, number(item["ore_usate"], 1), number(item["ore_oltre"], 1), earned, verdict])
+        headers = [t("Job"), t("Quoted hours"), t("Used"), t("Over"), t("Yield per hour"), t("Outcome")]
+        print_table(headers, rows, right=(1, 2, 3, 4))
+        if any(not item["ore_previste"] for item in found):
+            print(t("\n* No planned hours: these are the ones the price, or the income, covers at your rate."))
+        # Se l'importo si è saputo solo alla fine non c'era nessuna stima da giudicare.
+        _lesson([item for item in found if item["finita"] and (item["ore_previste"] or item["ore_coperte"])])
+    if missing:
+        command = terms.command("commessa NOME --ore-previste N")
+        print(t("\nNothing to compare with for: {list}. Give them a price, the planned hours ({command}) or the final payment.", list=", ".join(missing), command=command))
+
+
+def _lesson(finished: list) -> None:
+    """Dalle commesse finite, quanto correggere il prossimo preventivo. Una sola non basta a dirlo."""
+    if len(finished) < 2:
+        return
+    quoted = sum(item["ore_limite"] for item in finished)
+    # Il lavoro aggiunto non dice nulla sulla stima: si guarda solo quello previsto.
+    planned_work = sum(item["ore_lavoro_previsto"] for item in finished)
+    change = round((planned_work / quoted - 1) * 100)
+    added = sum(item["ore_aggiunte"] for item in finished)
+    print()
+    if change >= 5:
+        print(t("In the {n} finished jobs the planned work took {percent}% more hours than quoted: allow for it in the next quote.", n=len(finished), percent=change))
+    elif change <= -5:
+        print(t("In the {n} finished jobs the planned work took {percent}% fewer hours than quoted.", n=len(finished), percent=-change))
+    else:
+        print(t("In the {n} finished jobs your estimates were right, within 5%.", n=len(finished)))
+    if added > pricing.NEGLIGIBLE:
+        print(t("Revisions, extras and fixes took {hours} hours beyond the quote: agree with the client how they are paid.", hours=number(added, 1)))
 
 
 def _document(workspace: Workspace, project: str, result: dict, kind: str, options, settings: dict, extras: dict) -> tuple:
@@ -1640,6 +1725,11 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--json", action="store_true")
     with_frozen(sub)
 
+    sub = add("consuntivo", command_consuntivo, t("Quote against actual work: over budget, or quote wrong"))
+    sub.add_argument("commessa", nargs="?")
+    sub.add_argument("--json", action="store_true")
+    with_frozen(sub)
+
     def with_document(sub) -> None:
         sub.add_argument("--con-prezzi", action="store_true", help=t("show the amount of every deliverable"))
         sub.add_argument("--lingua", help=t("language of this document"))
@@ -1673,6 +1763,13 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--numero")
     sub.add_argument("--data", type=parse_day, default=date.today())
     sub.add_argument("--fino-a", type=parse_day, help=t("last day covered"))
+
+    sub = add("incasso", command_incasso, t("Record a payment received, also when the amount is known only at the end"))
+    sub.add_argument("commessa")
+    sub.add_argument("importo", type=parse_number, help=t("fee and expenses, before taxes"))
+    sub.add_argument("--saldo", action="store_true", help=t("last payment: closes the job"))
+    sub.add_argument("--data", type=parse_day, default=date.today())
+    sub.add_argument("--nota")
 
     sub = add("importa", command_importa, t("Import the chats exported from claude.ai or ChatGPT"))
     sub.add_argument("file")

@@ -22,13 +22,13 @@ Hours, jobs and activities are recognised without AI. The model is asked only tw
 | What | When |
 |---|---|
 | a clear name for a new piece of work ("src.py" becomes "Structural checks") | only once: from then on the program recognises it |
-| client, deadline, revision, expense or delivery stated in a request | only for requests with words such as "client", "deadline", "spent", at most 12 per round |
+| client, deadline, revision, expense, payment or delivery stated in a request | only for requests with words such as "client", "deadline", "spent", at most 12 per round |
 
 If there is nothing new, no call is made. Otherwise there is **at most one round a day**, with a light model, without tools and without the instructions the program would normally add. It reads the work of the last month; for the rest there is `analysis --all`.
 
 `status` shows the tokens used in the month, as declared by the program. Once `monthly_tokens` is reached the automatic analysis stops until the next month, and hours are still counted.
 
-The model only proposes: client, deadlines, expenses, revisions and deliveries must be confirmed. What the user wrote is never changed. Documents for the client show only names given by you or by the analysis, never file names.
+The model only proposes: client, deadlines, expenses, payments, revisions and deliveries must be confirmed. What the user wrote is never changed. Documents for the client show only names given by you or by the analysis, never file names.
 
 ## Value of the product
 
@@ -58,6 +58,26 @@ They are for you, not for the client.
 - **Yield per hour** = (fee − share of subscriptions − expenses at your own cost) ÷ hours. It uses the larger of hours worked and planned.
 - **Payback for the client**, if you know the yearly benefit = fee ÷ benefit of one month. It supports the price.
 
+## Quote and actual work
+
+`review` says whether the job went over and why. They are different problems, with different remedies.
+
+| Outcome | When | Remedy |
+|---|---|---|
+| Quote too low | the price does not cover the planned hours, or the work took more hours than the price covers | the next price |
+| Quote underestimated | the planned work took more hours than estimated | the next estimate |
+| Over budget | the hours in excess come mostly from revisions, extras and fixes | agree beforehand how they are paid |
+| Paid less than due | the final income is below the amount due | terms and client |
+| Low yield | the income yields less than your rate, with no other cause | |
+
+- The **limit** is the planned hours. If missing, the hours the price covers: (price − your own costs) ÷ rate. If the price was not known either, those covered by the **income**, which you can record only at the end.
+- Hours over the limit = **underestimated** (planned work beyond the limit) + **added** (the rest). The outcome names the larger part.
+- Hours the client pays apart do not use up the quote.
+- **Actual yield**, once the job is closed = (income − charged expenses − your own costs) ÷ hours worked. Without a recorded payment the invoiced amount is used.
+- An estimate exceeded may also mean you took longer than needed. If it happens in several jobs it is the estimate; if only in one, look at the hours of its activities.
+
+Example: 10 hours planned, 13 worked. If 3 are fixes, the job went over budget. If all are planned work, the estimate was low.
+
 ## Hours of the person
 
 Each log becomes a sequence of turns: a request written by a person and the AI work that follows.
@@ -84,7 +104,8 @@ The monthly cost is split between all jobs, internal ones included, in proportio
 | Alert | When |
 |---|---|
 | Deadline | 7 days or fewer are left, or it has passed, and deliverables remain |
-| Planned hours | 80% used, or exceeded |
+| Hours | 80% used of those planned, or covered by the price |
+| Quote or budget | an outcome of the review, see above |
 | Price | missing, or yielding less than the rate |
 | Extra hours | there are extra hours with the `product` basis |
 | Revisions | beyond the included ones |

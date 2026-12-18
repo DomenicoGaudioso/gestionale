@@ -68,10 +68,12 @@ A deliverable is worth `price × quantity`. Without a price it is worth `referen
 | Command | What it does |
 |---|---|
 | `price J [--json]` | fee by hours, by product and both; internal threshold and yield |
+| `review [J] [--json]` | quote against actual work: hours over, cause, yield; with two or more finished jobs, how much to correct the next estimate |
 | `quote J [--valid-days 30] [--with-prices] [--language L] [--output FOLDER]` | quote for the client |
 | `statement J [--with-prices] [--with-hours] [--internal] [--language L] [--output FOLDER]` | document once the work is done, or confidential sheet |
 | `invoice J [--to DATE] [--amount N --expenses N]` | breakdown with taxes |
 | `invoiced J AMOUNT [--until D] [--number N] [--date D]` | record an issued invoice, before taxes |
+| `received J AMOUNT [--final] [--date D] [--note T]` | record what came in, before taxes; `--final` closes the job and shows the actual yield |
 
 With the `hours` basis the statement starts the day after the last invoice and accepts a period; `--all` starts from the beginning. With the other bases it shows the whole job and subtracts what was already invoiced.
 
@@ -83,7 +85,7 @@ With the `hours` basis the statement starts the day after the last invoice and a
 | `summary [--job J] [period] [--json]` | hours, expenses and amounts by job |
 | `days [--job J] [period]` | hours day by day, with the activity |
 | `sessions [--job J] [--no-job] [period]` | collected sessions, with their code |
-| `entries [--job J]` | hours, expenses, revisions and invoices added by hand, with their number |
+| `entries [--job J]` | hours, expenses, revisions, invoices and payments added by hand, with their number |
 | `status` | data folder, latest collection, settings, things to understand, tokens used this month, latest problem |
 
 ## Recording

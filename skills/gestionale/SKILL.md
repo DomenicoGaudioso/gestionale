@@ -3,7 +3,7 @@ name: gestionale
 description: Tracks jobs, activities and hours of work done with AI, and prepares quotes, work statements and invoices. Use when the user asks how many hours were spent, how much to charge or invoice, what to confirm, for the job dashboard, a quote or a statement, or to log hours, expenses or client revisions. Any language (commesse, ore, offerta, rendiconto, fattura).
 license: MIT
 metadata:
-  version: "0.5.0"
+  version: "0.6.0"
 ---
 
 # Gestionale
@@ -27,6 +27,8 @@ Answer in the user's language, with the figures that matter, without pasting the
 | log work done without AI | `log JOB 1:30 --activity "Site visit" --note "..."` |
 | expense, client revision | `expense JOB 64.40 "Prints"`, `revision JOB --note "..."` then `revision JOB --close` |
 | how much to charge | `price JOB` |
+| over budget, or was the quote wrong? how much to correct the next one | `review [JOB]` |
+| what the client really paid, even if known only at the end | `received JOB AMOUNT` (before taxes), with `--final` for the last payment |
 | quote, statement | `quote JOB [--with-prices]`, `statement JOB [--with-prices]` |
 | invoice | `invoice JOB`; once issued `invoiced JOB AMOUNT --number N` (with `--until DATE` if priced by hours) |
 | clear names for new work now | `analysis` |

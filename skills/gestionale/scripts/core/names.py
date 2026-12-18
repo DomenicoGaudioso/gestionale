@@ -15,8 +15,8 @@ COMMANDS = {
     "conferma": "confirm", "scarta": "discard", "listino": "prices", "cruscotto": "dashboard",
     "riepilogo": "summary", "giornate": "days", "sessioni": "sessions", "assegna": "assign", "registra": "log",
     "spesa": "expense", "voci": "entries", "elimina": "delete", "revisione": "revision", "descrivi": "describe",
-    "prezzo": "price", "offerta": "quote", "rendiconto": "statement", "fattura": "invoice",
-    "fatturato": "invoiced", "importa": "import", "evento": "event",
+    "prezzo": "price", "consuntivo": "review", "offerta": "quote", "rendiconto": "statement", "fattura": "invoice",
+    "fatturato": "invoiced", "incasso": "received", "importa": "import", "evento": "event",
 }  # fmt: skip
 
 OPTIONS = {
@@ -35,7 +35,7 @@ OPTIONS = {
     "--validita": "--valid-days", "--interno": "--internal", "--con-ore": "--with-hours", "--tutto": "--all",
     "--importo": "--amount", "--spese": "--expenses", "--numero": "--number", "--fino-a": "--until",
     "--strumento": "--tool", "--sessione": "--session", "--lingua": "--language", "--modello": "--template",
-    "--carica": "--load",
+    "--carica": "--load", "--saldo": "--final",
 }  # fmt: skip
 
 SETTINGS = {
@@ -61,6 +61,8 @@ VALUES = {
     "nessuno": "none", "ordinario": "ordinary", "forfettario": "flat-rate", "semplice": "simple",
     "a corpo": "lump sum", "utente": "user", "ia": "ai", "interna": "internal",
     "cliente": "client", "scadenza": "deadline", "spesa": "expense",
+    "prezzo basso": "low price", "stima bassa": "low estimate", "lavoro aggiunto": "added work",
+    "incasso basso": "low income", "resa bassa": "low yield", "incasso": "payment",
     "Senza commessa": "No job", "Varie": "Miscellaneous", "Documentazione": "Documentation", "Configurazione": "Configuration",
     "Codice": "Code", "Documenti": "Documents", "Fogli di calcolo": "Spreadsheets", "Presentazioni": "Presentations",
     "Disegni e modelli": "Drawings and models", "Grafica e immagini": "Graphics and images",
@@ -93,9 +95,12 @@ FIELDS = {
     "valutazione": "valuation", "senza_prezzo": "without_price", "subtotale": "subtotal", "importo": "amount",
     "mesi_di_rientro": "payback_months", "soglia_interna": "internal_threshold", "resa_oraria": "hourly_yield",
     "ore_lavorate": "worked_hours", "ore_previste": "planned_hours", "revisione": "revision", "addebita": "charged",
+    "ore_coperte": "covered_hours", "ore_limite": "budget_hours", "ore_usate": "used_hours", "ore_lavoro_previsto": "planned_work_hours", "ore_a_parte": "paid_apart_hours",
+    "ore_oltre": "over_hours", "ore_aggiunte": "added_work_hours", "ore_sottostimate": "underestimated_hours", "esiti": "outcome",
+    "dovuto": "amount_due", "incassato": "received", "definitivo": "final", "finita": "finished", "frasi": "sentences",
 }  # fmt: skip
 
-CODED = ("stato", "um", "criterio", "tipo", "origine")
+CODED = ("stato", "um", "criterio", "tipo", "origine", "esiti")
 
 _INWARD = {english: italian for italian, english in FIELDS.items()}
 _INWARD.update({"activities": "attivita", "jobs": "progetti", "job": "commessa", "hours": "ore"})

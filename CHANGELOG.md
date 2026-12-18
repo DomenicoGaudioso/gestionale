@@ -2,6 +2,18 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com) and versions follow [Semantic Versioning](https://semver.org).
 
+## [0.6.0] - 2026-12-18
+
+### Added
+- `review` compares the quote with the actual work and tells a wrong quote from a job that went over budget because of revisions, extras and fixes. The dashboard shows the cause too.
+- With two or more finished jobs it says how much to correct the next estimate.
+- `received JOB AMOUNT` records what the client really paid, also when the amount is known only at the end. With `--final` it closes the job and shows the actual yield per hour.
+- Payments mentioned in your requests are proposed for confirmation.
+
+### Changed
+- Without planned hours, the dashboard warns at 80% of the hours the price covers.
+- A job without a price is a note, no longer a warning.
+
 ## [0.5.0] - 2026-12-18
 
 ### Changed
@@ -36,5 +48,6 @@ First public release.
 - Automatic analysis with proposals to confirm, daily greeting, periodic job run by the system.
 - Logs of GitHub Copilot CLI, Qwen Code, Kimi Code and OpenCode, besides Claude Code, Codex and Gemini CLI.
 
+[0.6.0]: https://github.com/DomenicoGaudioso/gestionale/releases/tag/v0.6.0
 [0.5.0]: https://github.com/DomenicoGaudioso/gestionale/releases/tag/v0.5.0
 [0.4.0]: https://github.com/DomenicoGaudioso/gestionale/tree/5186096f4e2710e929b913a507315c71fe4075e3

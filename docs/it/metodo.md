@@ -22,13 +22,13 @@ Ore, commesse e attività si riconoscono senza IA. Al modello si chiedono solo d
 | Cosa | Quando |
 |---|---|
 | un nome chiaro per un pezzo di lavoro nuovo («src.py» diventa «Verifiche») | una volta sola: da lì in poi lo riconosce il programma |
-| cliente, scadenza, revisione, spesa o consegna scritti in una richiesta | solo per le richieste che contengono parole come «cliente», «entro», «speso», al massimo 12 per giro |
+| cliente, scadenza, revisione, spesa, incasso o consegna scritti in una richiesta | solo per le richieste che contengono parole come «cliente», «entro», «speso», al massimo 12 per giro |
 
 Se non c'è nulla di nuovo non parte nessuna chiamata. Altrimenti parte **al massimo una volta al giorno**, con un modello leggero, senza strumenti e senza le istruzioni che il programma aggiungerebbe di solito. Legge il lavoro dell'ultimo mese; per il resto c'è `analisi --tutto`.
 
 `stato` mostra i token usati nel mese, come li dichiara il programma. Raggiunto `token_al_mese` l'analisi automatica si ferma fino al mese dopo, e le ore continuano a essere contate.
 
-Il modello propone soltanto: cliente, scadenze, spese, revisioni e consegne vanno confermate. Ciò che ha scritto l'utente non viene mai cambiato. Nei documenti per il cliente compaiono solo nomi dati da te o dall'analisi, mai i nomi dei file.
+Il modello propone soltanto: cliente, scadenze, spese, incassi, revisioni e consegne vanno confermati. Ciò che ha scritto l'utente non viene mai cambiato. Nei documenti per il cliente compaiono solo nomi dati da te o dall'analisi, mai i nomi dei file.
 
 ## Valore del prodotto
 
@@ -58,6 +58,26 @@ Servono a te, non al cliente.
 - **Resa per ora** = (compenso − quota abbonamenti − spese a tuo carico) ÷ ore. Usa il maggiore fra ore lavorate e ore previste.
 - **Rientro per il cliente**, se conosci il beneficio annuo = compenso ÷ beneficio di un mese. È un argomento a sostegno del prezzo.
 
+## Preventivo e consuntivo
+
+`consuntivo` dice se si è andati oltre e perché. Sono problemi diversi, con rimedi diversi.
+
+| Esito | Quando | Rimedio |
+|---|---|---|
+| Preventivo basso | il prezzo non copre le ore previste, o il lavoro ha preso più ore di quelle che il prezzo copre | il prossimo prezzo |
+| Preventivo sottostimato | il lavoro previsto ha preso più ore di quelle stimate | la prossima stima |
+| Budget sforato | le ore in più vengono soprattutto da revisioni, extra e correzioni | concordare prima come si pagano |
+| Pagato meno del dovuto | l'incasso finale è sotto l'importo dovuto | condizioni e cliente |
+| Resa bassa | l'incasso rende meno della tua tariffa, senza altre cause | |
+
+- Il **limite** sono le ore previste. Se mancano, le ore che il prezzo copre: (prezzo − costi tuoi) ÷ tariffa. Se nemmeno il prezzo si conosceva, quelle coperte dall'**incasso**, che puoi segnare anche solo alla fine.
+- Ore oltre il limite = **sottostimate** (lavoro previsto oltre il limite) + **aggiunte** (il resto). L'esito nomina la parte più grande.
+- Le ore che il cliente paga a parte non consumano il preventivo.
+- **Resa effettiva**, a commessa conclusa = (incasso − spese addebitate − costi tuoi) ÷ ore lavorate. Se non c'è un incasso segnato si usa il fatturato.
+- Una stima superata può anche voler dire che ti sei dilungato. Se capita in più commesse è la stima; se capita in una sola, guarda le ore delle attività.
+
+Esempio: 10 ore previste, 13 lavorate. Se 3 sono correzioni, il budget è stato sforato. Se sono tutte di lavoro previsto, la stima era bassa.
+
 ## Ore della persona
 
 Ogni registro diventa una sequenza di turni: una richiesta scritta da una persona e il lavoro dell'IA che ne segue.
@@ -84,7 +104,8 @@ Il costo mensile si divide fra tutte le commesse, interne comprese, in proporzio
 | Avviso | Quando |
 |---|---|
 | Scadenza | mancano 7 giorni o meno, oppure è passata, e restano consegne |
-| Ore previste | usate all'80%, oppure superate |
+| Ore | usate all'80% di quelle previste o coperte dal prezzo |
+| Preventivo o budget | un esito del consuntivo, vedi sopra |
 | Prezzo | manca, oppure rende meno della tariffa |
 | Ore extra | ci sono ore extra con il criterio `prodotto` |
 | Revisioni | oltre quelle comprese |

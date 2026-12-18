@@ -14,7 +14,7 @@ from datetime import date, timedelta
 
 from . import hours as hr
 from . import product
-from .i18n import quantity, t
+from .i18n import number, quantity, t
 from .names import canonical
 from .storage import project_settings
 
@@ -153,6 +153,16 @@ def statement(days: list, entries: dict, config: dict, project: str, start: date
     return result
 
 
+def _left_to_invoice(entries: dict, settings: dict, project: str, remaining: float) -> float:
+    """A lavoro concluso e incassato resta da fatturare solo ciò che è stato pagato, non il dovuto."""
+    if settings["interno"]:
+        return 0.0
+    received = received_total(entries, project)
+    if settings["stato"] == CLOSED and received:
+        remaining = received - billed_total(entries, project)
+    return money(max(0.0, remaining))
+
+
 def to_invoice(days: list, entries: dict, config: dict, project: str, end: date | None = None) -> dict:
     """Quanto resta da fatturare: le ore dopo l'ultima fattura, oppure il residuo del prezzo."""
     settings = project_settings(config, project)
@@ -161,13 +171,12 @@ def to_invoice(days: list, entries: dict, config: dict, project: str, end: date 
         start = last + timedelta(days=1) if last else None
         result = statement(days, entries, config, project, start, end)
         result["gia_fatturato"] = 0.0
-        result["da_fatturare"] = 0.0 if settings["interno"] else result["totale"]
+        result["da_fatturare"] = _left_to_invoice(entries, settings, project, result["totale"])
         result["spese_da_fatturare"] = 0.0 if settings["interno"] else result["totale_spese"]
         return result
     result = statement(days, entries, config, project, None, end)
     result["gia_fatturato"] = billed_total(entries, project)
-    remaining = 0.0 if settings["interno"] else result["totale"] - result["gia_fatturato"]
-    result["da_fatturare"] = money(max(0.0, remaining))
+    result["da_fatturare"] = _left_to_invoice(entries, settings, project, result["totale"] - result["gia_fatturato"])
     recent = 0.0
     for entry in result["spese"]:
         if entry["addebita"] and (last is None or date.fromisoformat(entry["data"]) > last):
@@ -229,6 +238,130 @@ def advice(days: list, entries: dict, config: dict, project: str) -> dict:
     if price and card["beneficio_annuo"]:
         result["mesi_di_rientro"] = price / (card["beneficio_annuo"] / 12)
     return result
+
+
+# --- Preventivo e consuntivo ------------------------------------------------------
+
+CLOSED = "conclusa"
+# Sotto i tre minuti, o il 2% dell'importo, non c'è nulla da spiegare.
+NEGLIGIBLE = 0.05
+TOLERANCE = 0.98
+
+LOW_PRICE = "prezzo basso"
+LOW_ESTIMATE = "stima bassa"
+ADDED_WORK = "lavoro aggiunto"
+LOW_INCOME = "incasso basso"
+LOW_YIELD = "resa bassa"
+
+
+def received_total(entries: dict, project: str) -> float:
+    return money(sum(item["importo"] for item in entries["incassi"] if item["progetto"] == project))
+
+
+def _paid_apart(item: hr.Day, settings: dict) -> bool:
+    """Ore che il cliente paga oltre al prezzo: non consumano il preventivo."""
+    if settings["criterio"] == BY_HOURS:
+        return False
+    if item.kind == hr.REVISION:
+        return item.revision > (settings["revisioni_incluse"] or 0)
+    return item.kind == hr.EXTRA and settings["criterio"] == BOTH
+
+
+def review(days: list, entries: dict, config: dict, project: str) -> dict:
+    """Preventivo contro consuntivo: se si è andati oltre, perché, e quanto ha reso davvero.
+
+    Sono problemi diversi, con rimedi diversi:
+    - il preventivo era sbagliato: il prezzo non copriva le ore previste, o il lavoro previsto ne ha chieste di più;
+    - il budget è stato sforato da lavoro che nel preventivo non c'era: revisioni, extra, correzioni;
+    - il cliente ha pagato meno del dovuto.
+
+    Il limite sono le ore previste. Se mancano, le ore che il prezzo paga alla propria tariffa. Se il prezzo
+    non si conosceva, quelle pagate dall'incasso, che si può sapere anche solo alla fine.
+    """
+    settings = project_settings(config, project)
+    base = statement(days, entries, config, project, None, None)
+    rate = settings["tariffa"]
+    quoted = base["prezzo_prodotto"] if settings["criterio"] != BY_HOURS else 0.0
+    own = base["quota_ia"] + base["spese_non_addebitate"]
+    closed = settings["stato"] == CLOSED
+    received = received_total(entries, project)
+    # A lavoro concluso l'incasso è definitivo. Se non è stato segnato, fa fede ciò che è stato fatturato.
+    known = (received or billed_total(entries, project)) if closed else 0.0
+    income = known - base["totale_spese"] if known else None
+
+    apart = added = 0.0
+    for item in base["giornate"]:
+        amount = item.total_ms / hr.HOUR
+        if _paid_apart(item, settings):
+            apart += amount
+        elif item.kind in (hr.REVISION, hr.EXTRA, hr.FIX):
+            added += amount
+    used = base["ore_misurate"] - apart
+    planned = settings["ore_previste"] or None
+    covered = max(0.0, (quoted - own) / rate) if quoted and rate else None
+    paid = max(0.0, (income - own) / rate) if income is not None and rate else None
+    limit = planned or covered or paid
+
+    fee = income
+    spent = base["ore_misurate"]
+    if fee is None and (quoted or settings["criterio"] == BY_HOURS):
+        fee = base["compenso"] + base["quota_ia_addebitata"]
+        spent = max(spent, planned or 0.0)
+    result = {
+        "progetto": project,
+        "ore_previste": planned,
+        "ore_coperte": covered,
+        "ore_limite": limit,
+        "ore_usate": used,
+        "ore_lavoro_previsto": used - added,
+        "ore_a_parte": apart,
+        "ore_oltre": 0.0,
+        "ore_aggiunte": 0.0,
+        "ore_sottostimate": 0.0,
+        "dovuto": base["totale"] if quoted or settings["criterio"] == BY_HOURS else None,
+        "incassato": received,
+        "definitivo": income is not None,
+        "resa_oraria": (fee - own) / spent if fee and spent > 0 else None,
+        "esiti": [],
+    }
+    if settings["interno"]:
+        return {**result, "ore_limite": None, "dovuto": None, "resa_oraria": None}
+    if planned and covered is not None and covered < planned * TOLERANCE:
+        result["esiti"].append(LOW_PRICE)
+    if limit and used - limit > NEGLIGIBLE:
+        over = used - limit
+        short = max(0.0, over - added)
+        result.update(ore_oltre=over, ore_sottostimate=short, ore_aggiunte=over - short)
+        result["esiti"].append(LOW_ESTIMATE if short >= over - short else ADDED_WORK)
+    if closed and received and result["dovuto"] and received < result["dovuto"] * TOLERANCE:
+        result["esiti"].append(LOW_INCOME)
+    if income is not None and rate and not result["esiti"] and result["resa_oraria"] is not None and result["resa_oraria"] < rate * TOLERANCE:
+        result["esiti"].append(LOW_YIELD)
+    return result
+
+
+def review_texts(result: dict) -> list:
+    """Ogni causa in una frase, senza importi: compaiono anche quando nel cruscotto sono nascosti."""
+    texts = []
+    for code in result["esiti"]:
+        if code == LOW_PRICE:
+            texts.append(t("Quote too low: the price does not cover the planned hours"))
+        elif code == ADDED_WORK:
+            texts.append(t("Over budget: {n} hours of revisions, extras and fixes", n=number(result["ore_aggiunte"], 1)))
+        elif code == LOW_INCOME:
+            percent = quantity(round(result["incassato"] / result["dovuto"] * 100))
+            texts.append(t("The client paid {percent}% of the amount due", percent=percent))
+        elif code == LOW_YIELD:
+            texts.append(t("What you were paid yields less than your rate"))
+        else:
+            percent = quantity(round((result["ore_limite"] + result["ore_sottostimate"]) / result["ore_limite"] * 100))
+            if result["ore_previste"]:
+                texts.append(t("Quote underestimated: the planned work took {percent}% of the hours", percent=percent))
+            elif result["ore_coperte"]:
+                texts.append(t("Quote too low: the work took {percent}% of the hours the price covers", percent=percent))
+            else:
+                texts.append(t("Paid too little: the work took {percent}% of the hours the income covers", percent=percent))
+    return texts
 
 
 def percent_text(share: float) -> str:

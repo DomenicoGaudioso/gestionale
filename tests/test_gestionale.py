@@ -512,6 +512,17 @@ class Analysis(unittest.TestCase):
         self.assertEqual([row["nome"] for row in product.load(self.entries, "Muro")["consegne"]], ["Relazione"])
         self.assertEqual(attribution.presentable("Muro", self.entries), {"Relazione", "Volantino"})
 
+    def test_a_payment_is_proposed_and_recorded_once_confirmed(self):
+        self.batch["testi"][0]["testo"] = "Rossi ha fatto il bonifico, 1.200 euro per la perizia"
+        self.assertTrue(analysis.SIGNALS.search(self.batch["testi"][0]["testo"]))
+        answer = {"facts": [{"text": 1, "type": "payment", "value": "1200 perizia"}, {"text": 1, "type": "payment", "value": "senza importo"}]}
+        self.assertEqual(analysis.apply_answer(self.entries, self.batch, answer)["proposte"], 1)
+        proposal = self.entries["proposte"][0]
+        self.assertIn("Incasso di 1.200,00", analysis.describe_proposal(proposal))
+        self.assertEqual(self.entries["incassi"], [])
+        analysis.confirm(proposal, self.entries, config())
+        self.assertEqual(self.entries["incassi"][0]["importo"], 1200)
+
     def test_discarded_proposals_do_not_come_back(self):
         analysis.apply_answer(self.entries, self.batch, self.answer())
         self.entries["proposte"][0]["stato"] = "scartata"
@@ -934,6 +945,87 @@ class CommandLine(unittest.TestCase):
         self.run_command("fatturato", "CAP", "215,50", "--fino-a", "30/11/2026", "--numero", "1/2026")
         summary = json.loads(self.run_command("riepilogo", "--json"))
         self.assertEqual(summary["progetti"][0]["da_fatturare"], 0)
+
+    def job(self, name, hours, *settings, kind=None):
+        """Una commessa inventata con le ore segnate a mano, una voce per giorno."""
+        self.run_command("commessa", name, *settings)
+        for index, amount in enumerate(hours):
+            extra = ("--tipo", kind[index]) if kind and kind[index] else ()
+            self.run_command("registra", name, str(amount), "--data", f"{index + 2}/11/2026", *extra)
+
+    def review(self, name):
+        return json.loads(self.run_command("consuntivo", name, "--json"))[0]
+
+    def test_wrong_quote_is_told_apart_from_added_work(self):
+        self.run_command("imposta", "tariffa", "50")
+        # Stima bassa: lavoro previsto, ma più lungo del previsto.
+        self.job("Muro", (6, 7), "--prezzo", "500", "--ore-previste", "10")
+        found = self.review("Muro")
+        self.assertEqual((found["esiti"], found["ore_oltre"], found["ore_sottostimate"]), (["stima bassa"], 3, 3))
+        self.assertIn("Preventivo sottostimato: il lavoro previsto ha preso il 130% delle ore", self.run_command("consuntivo", "Muro"))
+        # Budget sforato: il previsto ci stava, lo hanno superato correzioni e lavoro in più.
+        self.job("Ponte", (6, 3, 4), "--prezzo", "500", "--ore-previste", "10", kind=(None, "correzione", "extra"))
+        found = self.review("Ponte")
+        self.assertEqual((found["esiti"], found["ore_aggiunte"], found["ore_sottostimate"]), (["lavoro aggiunto"], 3, 0))
+        self.assertIn("Budget sforato: 3,0 ore", self.run_command("consuntivo", "Ponte"))
+        # Prezzo basso in partenza: si sa prima ancora di cominciare.
+        self.job("Scala", (1,), "--prezzo", "300", "--ore-previste", "10")
+        self.assertEqual(self.review("Scala")["esiti"], ["prezzo basso"])
+        self.job("Tetto", (4,), "--prezzo", "500", "--ore-previste", "10")
+        self.assertIn("Finora nei limiti", self.run_command("consuntivo", "Tetto"))
+
+    def test_without_planned_hours_the_price_sets_the_limit(self):
+        self.run_command("imposta", "tariffa", "50")
+        self.job("Muro", (6,), "--prezzo", "500")
+        self.assertEqual((self.review("Muro")["ore_limite"], self.review("Muro")["esiti"]), (10, []))
+        self.run_command("registra", "Muro", "6", "--data", "20/11/2026")
+        self.assertIn("120% delle ore coperte dal prezzo", self.run_command("consuntivo", "Muro"))
+
+    def test_hours_paid_apart_do_not_use_up_the_quote(self):
+        self.run_command("imposta", "tariffa", "50")
+        self.job("Muro", (8, 5), "--prezzo", "500", "--criterio", "entrambi", kind=(None, "extra"))
+        found = self.review("Muro")
+        self.assertEqual((found["ore_usate"], found["ore_a_parte"], found["esiti"]), (8, 5, []))
+
+    def test_amount_known_only_at_the_end(self):
+        self.run_command("imposta", "tariffa", "50")
+        self.run_command("imposta", "criterio", "prodotto")
+        self.job("Perizia", (10, 10))
+        self.assertIn("Nessun confronto possibile per: ", self.run_command("consuntivo"))
+        self.assertIn("--saldo", self.run_command("incasso", "Perizia", "300"))
+        output = self.run_command("incasso", "Perizia", "400", "--saldo")
+        self.assertIn("700,00 in tutto", output)
+        self.assertIn("Resa effettiva: 35,00 €", output)
+        self.assertIn("il lavoro ha preso il 143% delle ore che copre", output)
+        found = self.review("Perizia")
+        self.assertEqual((found["ore_limite"], found["incassato"], found["definitivo"], found["finita"]), (14, 700, True, True))
+        self.assertIn("incasso", self.run_command("voci"))
+
+    def test_client_who_pays_less(self):
+        self.run_command("imposta", "tariffa", "50")
+        self.job("Muro", (8,), "--prezzo", "500")
+        self.run_command("incasso", "Muro", "450", "--saldo")
+        found = self.review("Muro")
+        self.assertEqual((found["esiti"], found["resa_oraria"]), (["incasso basso"], 56.25))
+        self.assertIn("Il cliente ha pagato il 90% del dovuto", self.run_command("consuntivo"))
+        # Resta da fatturare ciò che è stato pagato, non la differenza persa.
+        summary = json.loads(self.run_command("riepilogo", "--json"))
+        self.assertEqual(next(item for item in summary["progetti"] if item["progetto"] == "Muro")["da_fatturare"], 450)
+        self.run_command("fatturato", "Muro", "450")
+        summary = json.loads(self.run_command("riepilogo", "--json"))
+        self.assertEqual(next(item for item in summary["progetti"] if item["progetto"] == "Muro")["da_fatturare"], 0)
+        self.run_command("incasso", "Muro", "0", code=1)
+
+    def test_finished_jobs_teach_the_next_quote(self):
+        self.run_command("imposta", "tariffa", "50")
+        self.job("Muro", (12,), "--prezzo", "500", "--ore-previste", "10", "--stato", "conclusa")
+        self.assertNotIn("commesse finite", self.run_command("consuntivo"))
+        self.job("Ponte", (12, 4), "--prezzo", "500", "--ore-previste", "10", "--stato", "conclusa", kind=(None, "correzione"))
+        self.job("Perizia", (5,), "--criterio", "prodotto")
+        self.run_command("incasso", "Perizia", "100", "--saldo")  # senza stima: non entra nella media
+        output = self.run_command("consuntivo")
+        self.assertIn("Nelle 2 commesse finite il lavoro previsto ha preso il 20% di ore in più", output)
+        self.assertIn("hanno preso 4,0 ore oltre il preventivo", output)
 
     def test_partial_name_goes_to_the_existing_project(self):
         self.run_command("commessa", "Muro di sostegno")

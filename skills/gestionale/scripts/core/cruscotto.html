@@ -125,6 +125,7 @@ svg.icon { width: 16px; height: 16px; flex: none; }
 .ledger dt { color: var(--soft); } .ledger dd { margin: 0; font-variant-numeric: tabular-nums; text-align: right; }
 .ledger .main { font-size: 1.15rem; } .ledger .main dt { color: var(--ink); font-weight: 600; }
 .ledger .main dd { font-weight: 600; }
+.verdict { margin-top: 10px; font-weight: 600; max-width: 60ch; }
 
 .journal { width: 100%; border-collapse: collapse; }
 .journal th { text-align: left; font-weight: 600; font-size: .9rem; color: var(--soft); border-bottom: 1px solid var(--ink); padding: 6px 12px 6px 0; }
@@ -340,6 +341,7 @@ function drawProposals() {
 
 function ledger(item) {
   const basis = { ore: t("Fee by hours"), prodotto: t("Fee by product"), entrambi: t("Fee by product plus extra hours") }[item.criterio];
+  const budget = item.consuntivo;
   const rows = [];
   const add = (label, value, main) => rows.push(el("div", { class: main ? "main" : "" }, el("dt", {}, label), el("dd", {}, value)));
   if (item.interno) return null;
@@ -347,15 +349,24 @@ function ledger(item) {
     add(basis, money(item.prezzo));
     if (item.spese) add(t("Expenses"), money(item.spese));
     if (item.fatturato) add(t("Invoiced"), money(item.fatturato));
+    if (budget.incassato) add(t("Received"), money(budget.incassato));
     add(t("To invoice"), money(item.da_fatturare), true);
-    if (item.resa !== null && item.criterio !== "ore") add(t("Yield per hour worked"), money(item.resa));
+    if (budget.definitivo && budget.resa_oraria !== null) add(t("Actual yield per hour"), money(budget.resa_oraria));
+    else if (item.resa !== null && item.criterio !== "ore") add(t("Yield per hour worked"), money(item.resa));
   }
-  if (item.ore_previste) add(t("Hours used of those planned"), t("{done} of {total}", { done: decimal.format(item.ore_totali), total: decimal.format(item.ore_previste) }));
+  if (budget.ore_limite && (budget.ore_previste || state.amounts)) {
+    add(budget.ore_previste ? t("Hours used of those planned") : budget.ore_coperte ? t("Hours used of those the price covers") : t("Hours used of those the income covers"),
+      t("{done} of {total}", { done: decimal.format(budget.ore_usate), total: decimal.format(budget.ore_limite) }));
+    if (budget.ore_sottostimate > 0.05 && (budget.ore_previste || budget.ore_coperte)) add(t("Over: underestimated in the quote"), hours(budget.ore_sottostimate));
+    if (budget.ore_aggiunte > 0.05) add(t("Over: revisions, extras and fixes"), hours(budget.ore_aggiunte));
+    if (budget.ore_a_parte > 0.05) add(t("Hours paid apart from the price"), hours(budget.ore_a_parte));
+  }
   if (item.revisioni_fatte || item.revisioni_incluse !== null) {
     add(t("Revision rounds"), item.revisioni_incluse === null ? String(item.revisioni_fatte) : t("{done} of {total} included", { done: item.revisioni_fatte, total: item.revisioni_incluse }));
   }
   if (!rows.length) return null;
-  return el("section", {}, el("h3", {}, state.amounts ? t("Accounts") : t("Progress")), el("dl", { class: "ledger" }, ...rows));
+  return el("section", {}, el("h3", {}, state.amounts ? t("Accounts") : t("Progress")), el("dl", { class: "ledger" }, ...rows),
+    ...(item.stato === "in corso" ? [] : budget.frasi.map((text) => el("p", { class: "verdict" }, text))));
 }
 
 function journal(item) {
