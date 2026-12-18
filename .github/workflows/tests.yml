@@ -1,0 +1,35 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Ubuntu 24.04: newer images have no Python 3.9. Intel Macs: the ARM ones are often all taken.
+        os: [windows-latest, ubuntu-24.04, macos-15-intel]
+        python: ["3.9", "3.13"]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m unittest discover tests
+      - name: Periodic job of the system
+        shell: bash
+        run: |
+          python skills/gestionale/scripts/gestionale.py enable
+          python skills/gestionale/scripts/gestionale.py status
+          python skills/gestionale/scripts/gestionale.py enable --remove

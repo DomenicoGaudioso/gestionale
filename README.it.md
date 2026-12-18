@@ -2,7 +2,7 @@
 
 [English](README.md) | **Italiano**
 
-[![Collaudo](https://github.com/DomenicoGaudioso/gestionale/actions/workflows/collaudo.yml/badge.svg)](https://github.com/DomenicoGaudioso/gestionale/actions/workflows/collaudo.yml)
+[![Collaudo](https://github.com/DomenicoGaudioso/gestionale/actions/workflows/tests.yml/badge.svg)](https://github.com/DomenicoGaudioso/gestionale/actions/workflows/tests.yml)
 [![Licenza: MIT](https://img.shields.io/badge/licenza-MIT-blue.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](#installazione)
 
