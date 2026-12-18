@@ -10,13 +10,24 @@ from pathlib import Path
 
 from . import branding, product
 from . import hours as hr
+from .i18n import csv_style, locale_tag, number, quantity, show_date, t
+from .i18n import money as money_text
+from .names import show
 from .pricing import BY_HOURS, BY_PRODUCT, invoice_lines, money
 from .storage import project_settings
 
 REPORT = "rendiconto"
 OFFER = "offerta"
 INTERNAL = "scheda"
-TITLES = {REPORT: "Rendiconto", OFFER: "Offerta", INTERNAL: "Scheda interna"}
+
+
+def title_of(kind: str) -> str:
+    return {REPORT: t("Statement"), OFFER: t("Quote"), INTERNAL: t("Internal sheet")}[kind]
+
+
+def file_prefix(kind: str) -> str:
+    return {REPORT: t("statement"), OFFER: t("quote"), INTERNAL: t("internal-sheet")}[kind]
+
 
 CSS = """
 :root { --ink: #1b232b; --soft: #586470; --line: #d5dbe1; --wash: #f3f5f6; }
@@ -74,30 +85,22 @@ h2 { break-after: avoid; }
 """
 
 
-def number(value: float, decimals: int = 2) -> str:
-    text = f"{value:,.{decimals}f}"
-    return text.replace(",", "\u0001").replace(".", ",").replace("\u0001", ".")
-
-
-def quantity(value: float) -> str:
-    return f"{value:g}".replace(".", ",")
-
-
 def euro(value: float, config: dict) -> str:
-    return f"{number(value)} {config['valuta']}"
-
-
-def show_date(value: date | None) -> str:
-    return value.strftime("%d/%m/%Y") if value else "—"
+    return money_text(value, config["valuta"])
 
 
 def kind_label(item: hr.Day, settings: dict) -> str:
     if item.kind == hr.REVISION and item.revision:
-        suffix = ""
-        if settings["criterio"] != BY_HOURS:
-            suffix = ", compresa" if item.revision <= (settings["revisioni_incluse"] or 0) else ", a parte"
-        return f"Revisione {item.revision}{suffix}"
-    return item.kind.capitalize()
+        if settings["criterio"] == BY_HOURS:
+            return t("Revision {n}", n=item.revision)
+        if item.revision <= (settings["revisioni_incluse"] or 0):
+            return t("Revision {n}, included", n=item.revision)
+        return t("Revision {n}, charged separately", n=item.revision)
+    return _capital(show(item.kind))
+
+
+def _capital(text: str) -> str:
+    return text[:1].upper() + text[1:]
 
 
 def day_description(project: str, day: date, items: list, store: dict, entries: dict, internal: bool) -> str:
@@ -118,14 +121,14 @@ def day_description(project: str, day: date, items: list, store: dict, entries: 
             for name, (amount, _prompts) in item.activities.items():
                 activities[name] = activities.get(name, 0.0) + amount
         ordered = [name for name, _ms in sorted(activities.items(), key=lambda entry: -entry[1]) if name != hr.GENERIC]
-        parts += [name for name in ordered if not any(name.lower() in note.lower() for note in notes)]
+        parts += [show(name) for name in ordered if not any(name.lower() in note.lower() for note in notes)]
         if not any(parts):
             for item in items:
                 for session_id in sorted(item.sessions):
                     session = store["sessioni"].get(session_id, {})
                     parts.append(session.get("titolo") or session.get("prima_richiesta") or "")
     unique = list(OrderedDict.fromkeys(part for part in parts if part))
-    return "; ".join(unique) or "Attività di commessa"
+    return "; ".join(unique) or t("Work on the job")
 
 
 def group_days(result: dict, store: dict, entries: dict, config: dict, internal: bool) -> list:
@@ -142,6 +145,7 @@ def group_days(result: dict, store: dict, entries: dict, config: dict, internal:
                 "data": item.day,
                 "descrizione": day_description(result["progetto"], item.day, [item], store, entries, internal),
                 "tipo": kind_label(item, settings),
+                "codice": item.kind,
                 "ore": rounded,
                 "misurate": item.total_ms / hr.HOUR,
                 "richieste": item.prompts,
@@ -184,31 +188,35 @@ def facts_list(facts: list) -> str:
     return f"<dl>{cells}</dl>"
 
 
+def _head(text: str, style: str = "") -> str:
+    return f'<th class="{style}">{escape(text)}</th>' if style else f"<th>{escape(text)}</th>"
+
+
 def deliverables_table(card: dict, value: dict, amounts: list | None, config: dict, kind: str) -> str:
     rows = value["consegne"]
     if not rows:
         return ""
     show_state = kind != OFFER and any(row["stato"] != product.TODO for row in rows)
     show_quantity = any(row["quantita"] != 1 or row["um"] != "a corpo" for row in rows)
-    title = "Cosa comprende" if kind == OFFER else "Lavoro consegnato"
+    title = t("What is included") if kind == OFFER else t("Work delivered")
     if kind != OFFER and any(row["stato"] not in (product.READY, product.DONE) for row in rows):
-        title = "Consegne"
-    head = "<th>Consegna</th>"
-    head += "<th>Stato</th>" if show_state else ""
-    head += '<th class="num">Quantità</th>' if show_quantity else ""
-    head += '<th class="num">Importo</th>' if amounts else ""
-    page = [f"<h2>{title}</h2><table><thead><tr>{head}</tr></thead><tbody>"]
+        title = t("Deliverables")
+    head = _head(t("Deliverable"))
+    head += _head(t("Status")) if show_state else ""
+    head += _head(t("Quantity"), "num") if show_quantity else ""
+    head += _head(t("Amount"), "num") if amounts else ""
+    page = [f"<h2>{escape(title)}</h2><table><thead><tr>{head}</tr></thead><tbody>"]
     for index, row in enumerate(rows):
         detail = f'<div class="tag">{escape(row["dettaglio"])}</div>' if row["dettaglio"] else ""
         cells = f'<td><span class="item">{escape(row["nome"])}</span>{detail}</td>'
         if show_state:
-            state = row["stato"].capitalize()
+            state = _capital(show(row["stato"]))
             if row["stato"] == product.DONE and row["data_consegna"]:
-                state = f"Consegnata il {show_date(date.fromisoformat(row['data_consegna']))}"
+                state = t("Delivered on {date}", date=show_date(date.fromisoformat(row["data_consegna"])))
             cells += f'<td class="day">{escape(state)}</td>'
         if show_quantity:
             unit = "" if row["um"] == "a corpo" else f" {row['um']}"
-            shown = "a corpo" if row["um"] == "a corpo" and row["quantita"] == 1 else f"{quantity(row['quantita'])}{unit}"
+            shown = show("a corpo") if row["um"] == "a corpo" and row["quantita"] == 1 else f"{quantity(row['quantita'])}{unit}"
             cells += f'<td class="num">{escape(shown)}</td>'
         if amounts:
             cells += f'<td class="num">{euro(amounts[index], config)}</td>' if amounts[index] is not None else '<td class="num">—</td>'
@@ -218,12 +226,13 @@ def deliverables_table(card: dict, value: dict, amounts: list | None, config: di
 
 
 def hours_table(rows: list, result: dict, internal: bool) -> str:
-    head = '<th class="day">Data</th><th>Attività</th>'
+    head = _head(t("Date"), "day") + _head(t("Activity"))
     if internal:
-        head += '<th class="num">Richieste</th><th class="num">Automatiche</th><th class="num">Misurate</th>'
-    page = [f'<h2>Giornate</h2><table><thead><tr>{head}<th class="num">Ore</th></tr></thead><tbody>']
+        head += _head(t("Requests"), "num") + _head(t("Unattended"), "num") + _head(t("Measured"), "num")
+    head += _head(t("Hours"), "num")
+    page = [f"<h2>{escape(t('Days'))}</h2><table><thead><tr>{head}</tr></thead><tbody>"]
     for row in rows:
-        tag = "" if row["tipo"] == "Lavoro" else f'<div class="tag">{escape(row["tipo"])}</div>'
+        tag = "" if row["codice"] == hr.WORK else f'<div class="tag">{escape(row["tipo"])}</div>'
         cells = f'<td class="day">{show_date(row["data"])}</td><td>{escape(row["descrizione"])}{tag}</td>'
         if internal:
             cells += (
@@ -233,8 +242,8 @@ def hours_table(rows: list, result: dict, internal: bool) -> str:
         shown = number(row["ore"]) if row["fatturabile"] else f"({number(row['ore'])})"
         page.append(f'<tr>{cells}<td class="num">{shown}</td></tr>')
     if not rows:
-        page.append(f'<tr><td colspan="{6 if internal else 3}">Nessuna attività nel periodo.</td></tr>')
-    total = '<tr class="sum"><td colspan="2">Totale ore</td>'
+        page.append(f'<tr><td colspan="{6 if internal else 3}">{escape(t("No activity in this period."))}</td></tr>')
+    total = f'<tr class="sum"><td colspan="2">{escape(t("Total hours"))}</td>'
     if internal:
         total += (
             f'<td class="num">{result["richieste"]}</td><td class="num">{number(result["ore_ia_autonoma"])}</td>'
@@ -243,7 +252,7 @@ def hours_table(rows: list, result: dict, internal: bool) -> str:
     billable = sum(row["ore"] for row in rows if row["fatturabile"])
     page.append(f'{total}<td class="num">{number(billable)}</td></tr></tbody></table>')
     if internal and any(not row["fatturabile"] for row in rows):
-        page.append('<p class="note">Tra parentesi le ore che non si fatturano.</p>')
+        page.append(f'<p class="note">{escape(t("Hours in brackets are not billed."))}</p>')
     return "".join(page)
 
 
@@ -251,12 +260,10 @@ def expenses_table(result: dict, config: dict, internal: bool) -> str:
     expenses = [entry for entry in result["spese"] if internal or entry["addebita"]]
     if not expenses:
         return ""
-    page = [
-        '<h2>Spese</h2><table><thead><tr><th class="day">Data</th><th>Descrizione</th>'
-        '<th class="num">Importo</th></tr></thead><tbody>'
-    ]
+    head = _head(t("Date"), "day") + _head(t("Description")) + _head(t("Amount"), "num")
+    page = [f"<h2>{escape(t('Expenses'))}</h2><table><thead><tr>{head}</tr></thead><tbody>"]
     for entry in sorted(expenses, key=lambda item: item["data"]):
-        tag = "" if entry["addebita"] else '<div class="tag">Non addebitata</div>'
+        tag = "" if entry["addebita"] else f'<div class="tag">{escape(t("Not charged"))}</div>'
         page.append(
             f'<tr><td class="day">{show_date(date.fromisoformat(entry["data"]))}</td>'
             f"<td>{escape(entry['descrizione'])}{tag}</td>"
@@ -271,19 +278,20 @@ def fee_lines(result: dict, config: dict) -> list:
     lines = []
     rate = euro(result["tariffa"], config)
     if result["criterio"] == BY_HOURS:
-        lines.append((f"Ore: {number(result['ore_fatturabili'])} × {rate}", result["compenso"]))
+        lines.append((t("Hours: {n} × {rate}", n=number(result["ore_fatturabili"]), rate=rate), result["compenso"]))
         if result["quota_ia_addebitata"]:
-            lines.append(("Quota strumenti software", result["quota_ia_addebitata"]))
+            lines.append((t("Share of software tools"), result["quota_ia_addebitata"]))
     else:
-        lines.append(("Prezzo delle consegne", result["prezzo_prodotto"]))
+        lines.append((t("Price of the deliverables"), result["prezzo_prodotto"]))
         if result["extra_revisioni"]:
-            lines.append((f"Revisioni a parte: {number(result['ore_revisioni_extra'])} h × {rate}", result["extra_revisioni"]))
+            hours = number(result["ore_revisioni_extra"])
+            lines.append((t("Extra revisions: {n} h × {rate}", n=hours, rate=rate), result["extra_revisioni"]))
         if result["extra_ore"]:
-            lines.append((f"Ore extra: {number(result['ore_extra'])} × {rate}", result["extra_ore"]))
+            lines.append((t("Extra hours: {n} × {rate}", n=number(result["ore_extra"]), rate=rate), result["extra_ore"]))
     if result["totale_spese"]:
-        lines.append(("Spese", result["totale_spese"]))
+        lines.append((t("Expenses"), result["totale_spese"]))
     if result.get("gia_fatturato"):
-        lines.append(("Già fatturato", -result["gia_fatturato"]))
+        lines.append((t("Already invoiced"), -result["gia_fatturato"]))
     return lines
 
 
@@ -293,13 +301,13 @@ def amounts_section(result: dict, config: dict, settings: dict, notes: list) -> 
     lines = invoice_lines(config, settings, money(due - expenses), expenses)
     rows = fee_lines(result, config)
     if config["regime"] != "nessuno":
-        rows += [line for line in lines[:-1] if line[0] not in ("Compenso", "Rimborso spese analitico")]
+        rows += lines[2 if expenses else 1 : -1]
     body = "".join(f'<tr><td>{escape(label)}</td><td class="num">{euro(value, config)}</td></tr>' for label, value in rows)
     label, value = lines[-1]
     body += f'<tr class="due"><td>{escape(label)}</td><td class="num">{euro(value, config)}</td></tr>'
     text = "".join(f'<p class="note">{escape(note)}</p>' for note in notes)
     return (
-        f'<section><h2>Importi</h2><div class="money"><div class="notes">{text}</div>'
+        f'<section><h2>{escape(t("Amounts"))}</h2><div class="money"><div class="notes">{text}</div>'
         f"<table><tbody>{body}</tbody></table></div></section>"
     )
 
@@ -317,30 +325,30 @@ def internal_summary(result: dict, advice: dict, config: dict) -> str:
         per_request = f"{number(automatic / result['richieste'], 1)} min"
 
     def amount(value):
-        return euro(value, config) if value is not None else "da valutare"
+        return euro(value, config) if value is not None else t("to be priced")
 
     facts = [
-        ("Criterio", result["criterio"]),
-        ("Valore secondo le ore", amount(advice["secondo_le_ore"])),
-        ("Valore secondo il prodotto", amount(advice["secondo_il_prodotto"])),
-        ("Soglia interna", amount(advice["soglia_interna"])),
-        ("Resa oraria", amount(advice["resa_oraria"]) if advice["resa_oraria"] is not None else ""),
-        ("Sessioni con l'IA", str(result["sessioni"])),
-        ("Richieste all'IA", str(result["richieste"])),
-        ("Tempo medio per richiesta", per_request),
-        ("Ore escluse dalla fattura", number(result["ore_escluse"])),
-        ("Quota abbonamenti IA", amount(result["quota_ia"])),
-        ("Spese non addebitate", amount(result["spese_non_addebitate"])),
+        (t("Pricing basis"), show(result["criterio"])),
+        (t("Value by hours"), amount(advice["secondo_le_ore"])),
+        (t("Value by product"), amount(advice["secondo_il_prodotto"])),
+        (t("Internal threshold"), amount(advice["soglia_interna"])),
+        (t("Hourly yield"), amount(advice["resa_oraria"]) if advice["resa_oraria"] is not None else ""),
+        (t("AI sessions"), str(result["sessioni"])),
+        (t("Requests to the AI"), str(result["richieste"])),
+        (t("Average time per request"), per_request),
+        (t("Hours left out of the invoice"), number(result["ore_escluse"])),
+        (t("Share of AI subscriptions"), amount(result["quota_ia"])),
+        (t("Uncharged expenses"), amount(result["spese_non_addebitate"])),
     ]
-    page = f"<section><h2>Dati interni</h2>{facts_list(facts)}</section>"
+    page = f"<section><h2>{escape(t('Internal data'))}</h2>{facts_list(facts)}</section>"
     adjustments = [f"{item['motivo']}: {quantity(item['percentuale'])}%" for item in advice["valutazione"]["adeguamenti"]]
     activities = [
-        f"{item['nome']}: {number(item['ore'])} h, {item['richieste']} richieste"
+        t("{name}: {hours} h, {n} requests", name=show(item["nome"]), hours=number(item["ore"]), n=item["richieste"])
         for item in hr.activity_totals(result["giornate"], result["progetto"])
     ]
-    page += bullet_section("Ore per attività", activities)
+    page += bullet_section(t("Hours per activity"), activities)
     reasons = [f"{item['nome']}: {item['motivo']}" for item in advice["valutazione"]["consegne"] if item["motivo"]]
-    return page + bullet_section("Motivi del prezzo", reasons + adjustments)
+    return page + bullet_section(t("Reasons for the price"), reasons + adjustments)
 
 
 # --- Documenti --------------------------------------------------------------
@@ -359,9 +367,9 @@ def build_html(result: dict, advice: dict, store: dict, entries: dict, config: d
     title = result["progetto"]
     page = [
         "<!DOCTYPE html>",
-        '<html lang="it"><head><meta charset="utf-8">',
+        f'<html lang="{locale_tag()}"><head><meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width, initial-scale=1">',
-        f"<title>{escape(TITLES[kind])} – {escape(title)}</title>",
+        f"<title>{escape(title_of(kind))} – {escape(title)}</title>",
         f"<style>{CSS}:root {{ --accent: {accent}; }}</style></head><body><main>",
         letterhead(settings),
         f"<h1>{escape(title)}</h1>",
@@ -369,18 +377,18 @@ def build_html(result: dict, advice: dict, store: dict, entries: dict, config: d
     if result["cliente"]:
         page.append(f'<p class="client">{escape(result["cliente"])}</p>')
     today = date.today()
-    facts = [("Documento", TITLES[kind]), ("Data", show_date(today))]
+    facts = [(t("Document"), title_of(kind)), (t("Date"), show_date(today))]
     if kind == OFFER:
-        facts.append(("Valida fino al", show_date(today + timedelta(days=options.get("validita") or 30))))
+        facts.append((t("Valid until"), show_date(today + timedelta(days=options.get("validita") or 30))))
         if settings["scadenza"]:
-            facts.append(("Consegna prevista", show_date(date.fromisoformat(settings["scadenza"]))))
+            facts.append((t("Planned delivery"), show_date(date.fromisoformat(settings["scadenza"]))))
     elif result["dal"]:
-        facts.append(("Periodo", f"{show_date(result['dal'])} – {show_date(result['al'])}"))
+        facts.append((t("Period"), f"{show_date(result['dal'])} – {show_date(result['al'])}"))
     cells = "".join(f"<div><dt>{escape(label)}</dt><dd>{escape(text)}</dd></div>" for label, text in facts)
     page.append(f'<dl class="facts">{cells}</dl>')
 
     if card["descrizione"] or card["problema"]:
-        page.append("<section><h2>Il lavoro</h2>")
+        page.append(f"<section><h2>{escape(t('The work'))}</h2>")
         page.extend(f"<p>{escape(text)}</p>" for text in (card["problema"], card["descrizione"]) if text)
         page.append("</section>")
 
@@ -391,7 +399,7 @@ def build_html(result: dict, advice: dict, store: dict, entries: dict, config: d
             amounts = product.spread(value["consegne"], result["prezzo_prodotto"])
     page.append(deliverables_table(card, value, amounts, config, kind))
     if kind == OFFER:
-        page.append(bullet_section("Non compreso", card["escluso"]))
+        page.append(bullet_section(t("Not included"), card["escluso"]))
 
     shown = rows
     if kind == OFFER:
@@ -400,7 +408,7 @@ def build_html(result: dict, advice: dict, store: dict, entries: dict, config: d
         # Con il criterio del prodotto si mostrano solo le ore pagate a parte.
         shown = [row for row in rows if row["a_ore"]]
         if result["criterio"] == BY_PRODUCT:
-            shown = [row for row in shown if not row["tipo"].startswith("Extra")]
+            shown = [row for row in shown if row["codice"] != hr.EXTRA]
     if internal or shown or (by_hours and kind != OFFER):
         page.append(hours_table(shown, result, internal))
     if kind != OFFER:
@@ -409,12 +417,10 @@ def build_html(result: dict, advice: dict, store: dict, entries: dict, config: d
     notes = []
     tools = tools_used(result, store)
     if config["nota_ia"] and not internal:
-        used = f" ({', '.join(tools)})" if tools else ""
-        notes.append(
-            f"Per attività strumentali e di supporto si usano sistemi di intelligenza artificiale{used}."
-        )
+        text = t("Artificial intelligence systems are used for instrumental and supporting tasks.")
+        notes.append(f"{text[:-1]} ({', '.join(tools)})." if tools else text)
     if config["regime"] != "nessuno" and kind != OFFER:
-        notes.append("Prospetto riepilogativo, non valido come fattura.")
+        notes.append(t("Summary only, not valid as an invoice."))
     page.append(amounts_section(result, config, settings, notes))
 
     if kind == OFFER:
@@ -422,12 +428,17 @@ def build_html(result: dict, advice: dict, store: dict, entries: dict, config: d
         included = settings["revisioni_incluse"]
         rate = euro(settings["tariffa"], config)
         if included is not None:
-            count = "Nessun giro di revisione compreso" if included == 0 else f"Giri di revisione compresi: {included}"
-            terms.append(f"{count}. Quelli ulteriori a {rate} l'ora.")
+            if included:
+                terms.append(t("Revision rounds included: {n}. Further rounds at {rate} per hour.", n=included, rate=rate))
+            else:
+                terms.append(t("No revision rounds included. They are charged at {rate} per hour.", rate=rate))
         if result["criterio"] == "entrambi":
-            terms.append(f"Attività fuori dalle consegne a {rate} l'ora, dopo conferma.")
-        page.append(bullet_section("Condizioni", terms))
-        page.append('<section class="signs"><div>Firma di chi offre</div><div>Firma per accettazione</div></section>')
+            terms.append(t("Work outside the deliverables at {rate} per hour, once confirmed.", rate=rate))
+        page.append(bullet_section(t("Terms"), terms))
+        page.append(
+            f'<section class="signs"><div>{escape(t("Signature of the supplier"))}</div>'
+            f'<div>{escape(t("Signature for acceptance"))}</div></section>'
+        )
     if internal:
         page.append(internal_summary(result, advice, config))
     page.append("</main></body></html>")
@@ -435,37 +446,44 @@ def build_html(result: dict, advice: dict, store: dict, entries: dict, config: d
 
 
 def write_csv(path: Path, result: dict, store: dict, entries: dict, config: dict, internal: bool) -> None:
-    """CSV con punto e virgola e virgola decimale: Excel in italiano lo apre direttamente."""
+    """CSV nello stile della lingua in uso, perché Excel lo apra senza domande."""
+    separator, iso = csv_style()
 
     def plain(value: float) -> str:
-        return number(value).replace(".", "")
+        return f"{value:.2f}" if iso else f"{value:.2f}".replace(".", ",")
+
+    def day_of(value: date) -> str:
+        return value.isoformat() if iso else show_date(value)
+
+    def answer(value: bool) -> str:
+        return t("yes") if value else t("no")
 
     card = product.load(entries, result["progetto"])
     value = product.valuation(card, result["tariffa"])
     with path.open("w", encoding="utf-8-sig", newline="") as handle:
-        writer = csv.writer(handle, delimiter=";")
-        header = ["Data", "Voce", "Descrizione", "Ore", "Importo"]
+        writer = csv.writer(handle, delimiter=separator)
+        header = [t("Date"), t("Item"), t("Description"), t("Hours"), t("Amount")]
         if internal:
-            header += ["Ore misurate", "Richieste", "Ore automatiche", "Fatturabile"]
+            header += [t("Measured hours"), t("Requests"), t("Unattended hours"), t("Billable")]
         writer.writerow(header)
         for row in value["consegne"]:
-            day = show_date(date.fromisoformat(row["data_consegna"])) if row["data_consegna"] else ""
+            day = day_of(date.fromisoformat(row["data_consegna"])) if row["data_consegna"] else ""
             amount = plain(row["importo"]) if internal and row["importo"] is not None else ""
-            writer.writerow([day, "Consegna", _safe_cell(row["nome"]), "", amount] + ([""] * 4 if internal else []))
+            writer.writerow([day, t("Deliverable"), _safe_cell(row["nome"]), "", amount] + ([""] * 4 if internal else []))
         for row in group_days(result, store, entries, config, internal):
             if not internal and not row["a_ore"]:
                 continue
-            line = [show_date(row["data"]), row["tipo"], _safe_cell(row["descrizione"]), plain(row["ore"]), ""]
+            line = [day_of(row["data"]), row["tipo"], _safe_cell(row["descrizione"]), plain(row["ore"]), ""]
             if internal:
-                line += [plain(row["misurate"]), row["richieste"], plain(row["ia"]), "sì" if row["fatturabile"] else "no"]
+                line += [plain(row["misurate"]), row["richieste"], plain(row["ia"]), answer(row["fatturabile"])]
             writer.writerow(line)
         for entry in result["spese"]:
             if not internal and not entry["addebita"]:
                 continue
-            day = show_date(date.fromisoformat(entry["data"]))
-            line = [day, "Spesa", _safe_cell(entry["descrizione"]), "", plain(entry["importo"])]
+            day = day_of(date.fromisoformat(entry["data"]))
+            line = [day, t("Expense"), _safe_cell(entry["descrizione"]), "", plain(entry["importo"])]
             if internal:
-                line += ["", "", "", "sì" if entry["addebita"] else "no"]
+                line += ["", "", "", answer(entry["addebita"])]
             writer.writerow(line)
 
 

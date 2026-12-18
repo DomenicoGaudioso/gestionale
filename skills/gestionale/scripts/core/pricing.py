@@ -14,6 +14,8 @@ from datetime import date, timedelta
 
 from . import hours as hr
 from . import product
+from .i18n import quantity, t
+from .names import canonical
 from .storage import project_settings
 
 BY_HOURS = "ore"
@@ -229,49 +231,61 @@ def advice(days: list, entries: dict, config: dict, project: str) -> dict:
     return result
 
 
+def percent_text(share: float) -> str:
+    return f"{quantity(round(share * 100, 4))}%"
+
+
 def invoice_lines(config: dict, settings: dict, fees: float, expenses: float) -> list:
     """Voci della fattura secondo il regime impostato. Prospetto indicativo."""
-    lines = [("Compenso", money(fees))]
+    lines = [(t("Fee"), money(fees))]
     if expenses:
-        lines.append(("Rimborso spese analitico", money(expenses)))
+        lines.append((t("Reimbursed expenses"), money(expenses)))
     regime = config["regime"]
     if regime == "nessuno":
-        lines.append(("Totale", money(fees + expenses)))
+        lines.append((t("Total"), money(fees + expenses)))
+        return lines
+    if regime == "semplice":
+        # Fuori dall'Italia: una sola imposta sul totale, con il nome che ha in quel paese.
+        taxable = money(fees + expenses)
+        tax = money(taxable * config["aliquota_iva"])
+        name = config["nome_imposta"] or t("VAT")
+        lines.append((t("Taxable amount"), taxable))
+        lines.append((f"{name} {percent_text(config['aliquota_iva'])}", tax))
+        lines.append((t("Amount due"), money(taxable + tax)))
         return lines
 
     contribution = 0.0
     withholding_base = fees
-    percent = f"{config['aliquota_cassa'] * 100:g}%".replace(".", ",")
+    percent = percent_text(config["aliquota_cassa"])
     fund = config["cassa"].strip()
     if fund.lower() == "inps":
         contribution = money(fees * config["aliquota_cassa"])
         withholding_base = fees + contribution
-        lines.append((f"Rivalsa INPS gestione separata {percent}", contribution))
-    elif fund and fund.lower() != "nessuna":
+        lines.append((t("INPS contribution {percent}", percent=percent), contribution))
+    elif fund and canonical(fund, ("nessuno",)) == "" and fund.lower() != "nessuna":
         # Il contributo integrativo segue il volume d'affari IVA, quindi comprende i rimborsi.
         contribution = money((fees + expenses) * config["aliquota_cassa"])
-        lines.append((f"Contributo integrativo {fund} {percent}", contribution))
+        lines.append((t("Pension fund contribution {fund} {percent}", fund=fund, percent=percent), contribution))
 
     taxable = money(fees + expenses + contribution)
     if regime == "forfettario":
         total = taxable
         if taxable > BOLLO_SOGLIA:
-            lines.append(("Imposta di bollo", BOLLO))
+            lines.append((t("Stamp duty"), BOLLO))
             total = money(total + BOLLO)
-        lines.append(("Totale fattura", total))
-        lines.append(("Netto a pagare", total))
+        lines.append((t("Invoice total"), total))
+        lines.append((t("Amount due"), total))
         return lines
 
     vat = money(taxable * config["aliquota_iva"])
     total = money(taxable + vat)
-    vat_percent = f"{config['aliquota_iva'] * 100:g}%".replace(".", ",")
-    lines.append(("Imponibile IVA", taxable))
-    lines.append((f"IVA {vat_percent}", vat))
-    lines.append(("Totale fattura", total))
+    name = config["nome_imposta"] or t("VAT")
+    lines.append((t("Taxable amount"), taxable))
+    lines.append((f"{name} {percent_text(config['aliquota_iva'])}", vat))
+    lines.append((t("Invoice total"), total))
     if settings["ritenuta"]:
         withheld = money(withholding_base * config["aliquota_ritenuta"])
-        share = f"{config['aliquota_ritenuta'] * 100:g}%".replace(".", ",")
-        lines.append((f"Ritenuta d'acconto {share}", -withheld))
+        lines.append((t("Withholding tax {percent}", percent=percent_text(config["aliquota_ritenuta"])), -withheld))
         total = money(total - withheld)
-    lines.append(("Netto a pagare", total))
+    lines.append((t("Amount due"), total))
     return lines

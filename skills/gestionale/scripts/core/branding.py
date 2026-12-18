@@ -6,6 +6,7 @@ import base64
 import re
 from pathlib import Path
 
+from .i18n import t
 from .storage import GestionaleError, data_dir
 
 MAX_LOGO = 2_000_000
@@ -24,17 +25,17 @@ def _kind(content: bytes) -> str:
         return "webp"
     if b"<svg" in content[:4000].lower():
         return "svg"
-    raise GestionaleError("Il logo deve essere PNG, JPG, SVG, WebP o GIF.")
+    raise GestionaleError(t("The logo must be PNG, JPG, SVG, WebP or GIF."))
 
 
 def save_logo(source: str, name: str) -> str:
     """Copia il logo fra i dati del gestionale e restituisce il nome del file."""
     path = Path(source).expanduser()
     if not path.is_file():
-        raise GestionaleError(f"Non trovo il logo {path}.")
+        raise GestionaleError(t("Cannot find the logo {path}.", path=path))
     content = path.read_bytes()
     if len(content) > MAX_LOGO:
-        raise GestionaleError("Il logo supera 2 MB: usane una versione più leggera.")
+        raise GestionaleError(t("The logo is over 2 MB: use a lighter version."))
     kind = _kind(content)
     folder = data_dir() / "loghi"
     folder.mkdir(parents=True, exist_ok=True)
@@ -62,7 +63,7 @@ def parse_color(text: str) -> str:
     if re.fullmatch(r"#?[0-9a-f]{3}", value):
         value = "".join(character * 2 for character in value.lstrip("#"))
     if not re.fullmatch(r"#?[0-9a-f]{6}", value):
-        raise GestionaleError(f"Colore non valido: {text} (usa per esempio #0f5c6e).")
+        raise GestionaleError(t("Invalid color: {text} (use for example #0f5c6e).", text=text))
     return "#" + value.lstrip("#")
 
 

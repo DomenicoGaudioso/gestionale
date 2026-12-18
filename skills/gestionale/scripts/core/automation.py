@@ -15,6 +15,8 @@ from pathlib import Path
 
 from . import analysis, report, storage
 from . import hours as hr
+from .i18n import plural, show_day, t
+from .names import show
 from .storage import GestionaleError
 
 PROGRAM = Path(__file__).resolve().parent.parent / "gestionale.py"
@@ -74,11 +76,12 @@ def on_event(payload: dict, make_greeting) -> str:
 # --- Saluto -------------------------------------------------------------------
 
 
-WELCOME = (
-    "Il gestionale è attivo: sta leggendo le sessioni già presenti sul computer e da ora segue le commesse da solo. "
-    "Chiedi «apri il cruscotto» per vederle. Per capire le attività usa un modello veloce del tuo abbonamento, "
-    "al massimo ogni tre ore: per farne a meno chiedi «spegni l'analisi automatica»."
-)
+def welcome() -> str:
+    return t(
+        "Gestionale is on: it is reading the sessions already on this computer and from now on it follows your jobs by itself. "
+        "Ask \"open the dashboard\" to see them. To understand the activities it uses a fast model from your subscription, "
+        "at most every three hours: to do without, ask \"turn off the automatic analysis\"."
+    )
 
 
 def greeting_if_due(make_greeting) -> str:
@@ -87,7 +90,7 @@ def greeting_if_due(make_greeting) -> str:
     today = date.today().isoformat()
     if not state.get("benvenuto"):
         storage.write_state("saluto", {"benvenuto": today, "giorno": today})
-        return WELCOME
+        return welcome()
     if state.get("giorno") == today:
         return ""
     storage.write_state("saluto", {**state, "giorno": today})
@@ -110,18 +113,19 @@ def greeting(days: list, entries: dict, config: dict, alerts: list, today: date 
             totals[item.project][0] += item.total_ms / hr.HOUR
             for name, (amount, _prompts) in item.activities.items():
                 totals[item.project][1][name] += amount
-        when = "Ieri" if last == today - timedelta(days=1) else f"Il {last.strftime('%d/%m')}"
+        when = t("Yesterday") if last == today - timedelta(days=1) else t("On {day}", day=show_day(last))
         parts = []
         for name, (amount, activities) in sorted(totals.items(), key=lambda entry: -entry[1][0])[:4]:
-            top = [activity for activity, _ms in sorted(activities.items(), key=lambda entry: -entry[1])[:2]]
+            name = show(name)
+            top = [show(activity) for activity, _ms in sorted(activities.items(), key=lambda entry: -entry[1])[:2]]
             parts.append(f"{name} {report.number(amount, 1)} h ({', '.join(top)})" if top else f"{name} {report.number(amount, 1)} h")
         lines.append(f"{when}: {'; '.join(parts)}.")
     if alerts:
-        lines.append(f"Da controllare: {'; '.join(alerts[:3])}.")
+        lines.append(t("To check: {list}.", list="; ".join(alerts[:3])))
     waiting = len(analysis.open_proposals(entries, config))
     if waiting:
-        what = "1 proposta" if waiting == 1 else f"{waiting} proposte"
-        lines.append(f"{what} da confermare: chiedi «cosa devo confermare?».")
+        what = plural("1 proposal to confirm", "{n} proposals to confirm", waiting)
+        lines.append(t("{what}: ask \"what do I have to confirm?\".", what=what))
     return " ".join(["Gestionale.", *lines]) if lines else ""
 
 
@@ -165,7 +169,7 @@ def _run(command: list, text: str | None = None) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(command, input=text, capture_output=True, text=True, timeout=60, check=False)
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise GestionaleError(f"Non riesco a usare {command[0]}: {error}") from error
+        raise GestionaleError(t("Cannot use {command}: {error}", command=command[0], error=error)) from error
 
 
 def _launch_agent() -> Path:
@@ -195,8 +199,8 @@ def schedule(hours: int) -> str:
         kept.append(f"0 */{hours} * * * {quoted} {MARK}")
         result = _run(["crontab", "-"], "\n".join(kept) + "\n")
     if result.returncode != 0:
-        raise GestionaleError(f"Il sistema non ha accettato il lavoro periodico: {(result.stderr or result.stdout).strip()[:300]}")
-    return f"ogni {hours} ore" if hours > 1 else "ogni ora"
+        raise GestionaleError(t("The system did not accept the periodic job: {detail}", detail=(result.stderr or result.stdout).strip()[:300]))
+    return plural("every hour", "every {n} hours", hours)
 
 
 def unschedule() -> None:
@@ -211,7 +215,7 @@ def unschedule() -> None:
         result = _run(["crontab", "-"], "\n".join(kept) + ("\n" if kept else ""))
     shutil.rmtree(installed_program().parent, ignore_errors=True)
     if result.returncode != 0:
-        raise GestionaleError(f"Il lavoro periodico non era attivo o non si può togliere: {result.stderr.strip()[:300]}")
+        raise GestionaleError(t("The periodic job was not active or cannot be removed: {detail}", detail=result.stderr.strip()[:300]))
 
 
 def is_scheduled() -> bool:

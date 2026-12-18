@@ -1,5 +1,6 @@
 """Collaudo con casi calcolati a mano. Si lancia con: python -m unittest discover tests"""
 
+import ast
 import io
 import json
 import os
@@ -24,6 +25,9 @@ from core import (  # noqa: E402
     attribution,
     automation,
     branding,
+    dashboard,
+    i18n,
+    names,
     pricing,
     product,
     storage,
@@ -40,6 +44,10 @@ from core.adapters import (  # noqa: E402
     qwen_code,
 )
 from core.adapters.base import MINUTE, build_turns, normalize_path, to_ms  # noqa: E402
+
+# I casi di questo file sono scritti in italiano; le altre lingue hanno i loro.
+os.environ["GESTIONALE_LINGUA"] = "it"
+i18n.use("it")
 
 HUMAN = "human"
 ACTIVITY = "activity"
@@ -354,7 +362,7 @@ class Activities(unittest.TestCase):
 
     def test_branch_and_ticket(self):
         self.assertEqual(self.areas(turn(0, branch="funzione/pagina-contatti")), ["Pagina contatti"])
-        self.assertEqual(self.areas(turn(0, "sistema il #42", branch="main")), ["Richiesta #42"])
+        self.assertEqual(self.areas(turn(0, "sistema il #42", branch="main")), ["Ticket #42"])
         self.assertEqual(self.areas(turn(0, "verifica secondo UNI-11104"), title="Muro"), ["Muro"])
         self.assertEqual(self.areas(turn(0, branch="a1b2c3d4e5")), [attribution.GENERIC])
 
@@ -494,8 +502,9 @@ class Analysis(unittest.TestCase):
 
     def test_the_question_has_only_what_is_needed(self):
         question = json.loads(analysis.build_question(self.batch, {"Muro": ["Verifica"]}))
-        self.assertEqual(question["attivita_note"], {"Muro": ["Verifica"]})
-        self.assertEqual(question["richieste"][1], {"id": 2, "commessa": "Muro", "data": "2026-11-10", "testo": "correggi la tabella"})
+        self.assertEqual(question["known_activities"], {"Muro": ["Verifica"]})
+        self.assertEqual(question["requests"][1], {"id": 2, "job": "Muro", "date": "2026-11-10", "text": "correggi la tabella"})
+        self.assertEqual(question["languages"], {"": "Italiano"})
 
     def test_environment_cannot_start_itself_again(self):
         with mock.patch.dict(os.environ, {"CLAUDECODE": "1", "CLAUDE_CODE_SSE_PORT": "1", "CLAUDE_CODE_USE_BEDROCK": "1"}):
@@ -768,6 +777,8 @@ class CommandLine(unittest.TestCase):
     def tearDown(self):
         os.environ.clear()
         os.environ.update(self.saved)
+        i18n.add_folder(None)
+        i18n.use("it")
         self.temporary.cleanup()
 
     def run_command(self, *arguments, code=0):
@@ -957,7 +968,7 @@ class CommandLine(unittest.TestCase):
         storage.write_state("saluto", {"benvenuto": "2026-11-01", "giorno": "2026-11-01"})
         message, _launched = self.event("SessionStart")
         self.assertIn("CAP 0,8 h", message)
-        self.assertIn("CAP, scaduta da 1 giorno", message)
+        self.assertIn("CAP (Scaduta da 1 giorno)", message)
         self.assertEqual(self.event("SessionStart", "s2")[0], "")  # una volta al giorno
         self.run_command("imposta", "saluto", "no")
         storage.write_state("saluto", {"benvenuto": "2026-11-01", "giorno": "2026-11-01"})
@@ -971,7 +982,7 @@ class CommandLine(unittest.TestCase):
 
     def fake_answer(self, _program, question):
         content = json.loads(question)
-        rows = [{"id": row["id"], "attivita": "Relazione"} for row in content["richieste"]]
+        rows = [{"id": row["id"], "attivita": "Relazione"} for row in content["requests"]]
         activity = {"commessa": "CAP", "nome": "Relazione", "descrizione": "Pronta per il deposito", "stato": "pronta"}
         proposal = {"commessa": "CAP", "tipo": "cliente", "valore": "Impresa Verdi", "perche": "per Verdi"}
         days = [{"commessa": "CAP", "data": "2026-11-10", "testo": "Stesura della relazione"}]
@@ -1007,7 +1018,7 @@ class CommandLine(unittest.TestCase):
         question = self.run_command("analisi", "--domanda")
         self.assertIn('"segreto del cliente"', question)
         answer = self.home / "risposta.json"
-        answer.write_text(self.fake_answer("", question[question.rindex('{"attivita_note"') :]), encoding="utf-8")
+        answer.write_text(self.fake_answer("", question[question.rindex('{"known_activities"') :]), encoding="utf-8")
         self.assertIn("Capite 3 richieste", self.run_command("analisi", "--risposta", str(answer)))
         self.assertIn("Relazione", self.run_command("attivita", "CAP"))
         self.assertIn("Non c'è nulla da capire", self.run_command("analisi", "--domanda"))
@@ -1046,6 +1057,107 @@ class CommandLine(unittest.TestCase):
         self.assertTrue((self.home / ".gestionale" / "impostazioni.json").exists())
         self.assertTrue((old / "impostazioni.json").exists())
 
+    def speak(self, code):
+        os.environ["GESTIONALE_LINGUA"] = code
+
+    def test_full_cycle_in_english(self):
+        self.speak("en")
+        self.run_command("set", "rate", "60")
+        self.run_command("set", "currency", "$")
+        self.assertIn("client = Smith Ltd", self.run_command("job", "CAP", "--client", "Smith Ltd", "--basis", "product", "--status", "in progress"))
+        card = {
+            "description": "Check of the beam",
+            "deliverables": [{"name": "Report", "quantity": 2, "unit": "drawings", "price": 1250.5, "status": "ready"}],
+            "adjustments": [{"reason": "Urgent job", "percent": 10}],
+            "excluded": ["Site supervision"],
+        }
+        source = self.home / "card.json"
+        source.write_text(json.dumps(card), encoding="utf-8")
+        self.assertIn("$2,751.10", self.run_command("product", "CAP", "--file", str(source)))
+        saved = json.loads(self.run_command("product", "CAP", "--json"))
+        self.assertEqual((saved["deliverables"][0]["status"], saved["deliverables"][0]["unit"]), ("ready", "drawings"))
+        source.write_text(json.dumps(saved), encoding="utf-8")
+        self.run_command("product", "CAP", "--file", str(source))  # ciò che esce si può ricaricare
+        self.run_command("quote", "CAP", "--with-prices")
+        page = self.documents("quote")[0]
+        for text in ('lang="en-GB"', "What is included", "Not included", "$2,751.10", "Signature for acceptance", "2 drawings"):
+            self.assertIn(text, page)
+        self.assertNotRegex(page, "Offerta|Importi|Firma|Cosa comprende")
+        self.assertIn("is not one of: hours, product, both", self.run_command_exit("job", "CAP", "--basis", "boh"))
+        self.assertIn("I do not know the job", self.run_command("price", "Nothing", code=1))
+        self.run_command("log", "CAP", "1:30", "--date", "2026-11-11", "--type", "fix", "--note", "Phone call")
+        self.assertIn("Fix", self.run_command("days"))
+        summary = json.loads(self.run_command("summary", "--json"))
+        self.assertEqual((summary["jobs"][0]["job"], summary["jobs"][0]["basis"]), ("CAP", "product"))
+        # Gli stessi dati, letti in italiano.
+        self.speak("it")
+        self.assertIn("Correzione", self.run_command("giornate"))
+        self.assertIn("criterio = prodotto", self.run_command("commessa", "CAP"))
+
+    def run_command_exit(self, *arguments):
+        errors = io.StringIO()
+        with redirect_stderr(errors), self.assertRaises(SystemExit):
+            gestionale.main(list(arguments))
+        return errors.getvalue()
+
+    def test_dashboard_speaks_the_language(self):
+        self.run_command("update")
+        for code, words in (("en", "Job dashboard"), ("de", "Auftragsübersicht"), ("es", "Panel de encargos")):
+            self.speak(code)
+            self.run_command("job", "CAP", "--deadline", "yesterday")
+            page = (self.home / "dati" / "cruscotto.html").read_text(encoding="utf-8")
+            self.assertIn(f"<title>{words}</title>", page)
+            self.assertNotRegex(page, r"%[A-Z]+%|\{\{[A-Z]")
+        self.assertIn(["critico", "Vencido hace 1 día"], self.dashboard()["commesse"][0]["avvisi"])
+        self.assertEqual(self.dashboard()["commesse"][0]["attivita"][0]["nome"], "Varios")
+
+    def test_a_client_can_have_another_language(self):
+        self.run_command("imposta", "tariffa", "50")
+        self.run_command("commessa", "CAP", "--lingua", "Français")
+        self.assertIn("Documento:", self.run_command("rendiconto", "CAP"))  # a chi lavora si parla in italiano
+        page = self.documents("rendiconto")[0]
+        self.assertIn("Relevé de travaux", page)
+        self.assertIn("Total des heures", page)
+        self.run_command("rendiconto", "CAP", "--lingua", "de")
+        self.assertIn("Leistungsnachweis", self.documents("rendiconto")[0])
+
+    def test_taxes_outside_italy(self):
+        self.speak("en")
+        for key, value in (("tax_scheme", "simple"), ("tax_rate", "8.1%"), ("tax_name", "MWST"), ("currency", "CHF")):
+            self.run_command("set", key, value)
+        output = self.run_command("invoice", "CAP", "--amount", "1000")
+        self.assertRegex(output, r"MWST 8.1%\s+CHF 81.00")
+        self.assertRegex(output, r"Amount due\s+CHF 1,081.00")
+
+    def test_a_new_language_needs_no_code(self):
+        self.speak("")
+        template = self.home / "ja.json"
+        self.assertIn("ja", self.run_command("language", "ja", "--template", str(template)))
+        texts = json.loads(template.read_text(encoding="utf-8"))
+        texts["@"].update({"name": "日本語", "locale": "ja-JP", "date": "%Y/%m/%d"})
+        texts["Quote"] = "見積書"
+        texts["Hours: {n} × {rate}"] = "segnaposto persi"
+        del texts["Status"]
+        template.write_text(json.dumps(texts), encoding="utf-8")
+        self.assertIn("2 left in English", self.run_command("language", "ja", "--load", str(template)))
+        self.run_command("set", "rate", "50")
+        self.run_command("job", "CAP", "--planned-hours", "4")
+        self.run_command("quote", "CAP")
+        page = self.documents("quote")[0]
+        self.assertIn("見積書", page)
+        self.assertIn("Hours: 4.00 × €50.00", page)
+        self.assertIn("not there yet", self.run_command("language", "xx", code=1))
+        self.run_command("language", "auto")
+
+    def test_language_is_remembered_for_scheduled_work(self):
+        self.run_command("update")
+        self.speak("")
+        with mock.patch.object(i18n, "detect", lambda: "fr"):
+            self.run_command("status")
+        with mock.patch.object(i18n, "detect", lambda: ""):
+            self.run_command("status")
+            self.assertEqual(i18n.current(), "fr")
+
     def test_input_formats(self):
         self.assertEqual(gestionale.parse_hours("1:30"), 1.5)
         self.assertEqual(gestionale.parse_hours("1h30"), 1.5)
@@ -1054,6 +1166,104 @@ class CommandLine(unittest.TestCase):
         self.assertEqual(gestionale.parse_hours("3h"), 3)
         self.assertEqual(gestionale.parse_number("1.234,56"), 1234.56)
         self.assertEqual(gestionale.parse_day("ieri"), date.today() - timedelta(days=1))
+
+
+class Languages(unittest.TestCase):
+    """Testi completi in ogni lingua, numeri e date nello stile giusto, parole accettate ovunque."""
+
+    SCRIPTS = ROOT / "skills" / "gestionale" / "scripts"
+
+    def tearDown(self):
+        i18n.use("it")
+
+    def used(self, path):
+        """I testi passati a t(), plural() e is_word()."""
+        found = set()
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            name = getattr(node.func, "id", getattr(node.func, "attr", "")) if isinstance(node, ast.Call) else ""
+            if name not in ("t", "plural", "is_word"):
+                continue
+            for argument in node.args[: 2 if name == "plural" else 1]:
+                parts = [argument.body, argument.orelse] if isinstance(argument, ast.IfExp) else [argument]
+                found |= {part.value for part in parts if isinstance(part, ast.Constant)}
+        return found
+
+    def test_every_text_is_translated(self):
+        everything = set(names.VALUES.values()) | set(dashboard.texts(dashboard.TEMPLATE.read_text(encoding="utf-8")))
+        shown = set(everything)
+        for path in self.SCRIPTS.rglob("*.py"):
+            everything |= self.used(path)
+            if path.name in ("report.py", "dashboard.py", "pricing.py"):
+                shown |= self.used(path)
+        reference = set(i18n.catalog("en")) - {i18n.FORMAT}
+        self.assertEqual(shown - reference, set(), "mancano in en.json")
+        self.assertEqual(reference - everything, set(), "non servono più")
+        self.assertEqual(everything - set(i18n.catalog("it")), set(), "mancano in it.json")
+        for code in i18n.codes():
+            texts = i18n.catalog(code)
+            self.assertEqual(reference - set(texts), set(), code)
+            for key, value in texts.items():
+                if key != i18n.FORMAT:
+                    self.assertEqual(i18n.placeholders(key), i18n.placeholders(value), (code, key))
+
+    def test_formats(self):
+        day = date(2026, 12, 8)
+        expected = {
+            "it": ("1.234,50 €", "08/12/2026"),
+            "en": ("€1,234.50", "08 Dec 2026"),
+            "fr": ("1\u202f234,50 €", "08/12/2026"),
+            "de": ("1.234,50 €", "08.12.2026"),
+        }
+        for code, (amount, shown) in expected.items():
+            i18n.use(code)
+            self.assertEqual((i18n.money(1234.5, "€"), i18n.show_date(day)), (amount, shown))
+        i18n.use("en")
+        self.assertEqual((i18n.money(-5, "$"), i18n.money(5, "CHF"), i18n.money(5, "R$")), ("-$5.00", "CHF 5.00", "R$ 5.00"))
+
+    def test_numbers_are_understood_either_way(self):
+        for code in ("it", "en"):
+            i18n.use(code)
+            for text in ("1.234,56", "1,234.56", "1234.56", "1234,56", "€ 1.234,56", "1 234,56 €"):
+                self.assertEqual(i18n.parse_number(text), 1234.56, (code, text))
+            self.assertEqual((i18n.parse_number("1,5"), i18n.parse_number("1.5")), (1.5, 1.5))
+            self.assertIsNone(i18n.parse_number("mille"))
+        self.assertEqual((i18n.parse_number("1,250"), i18n.parse_number("1.250")), (1250, 1.25))
+        i18n.use("it")
+        self.assertEqual((i18n.parse_number("1.250"), i18n.parse_number("1,250")), (1250, 1.25))
+
+    def test_dates_are_understood_either_way(self):
+        today = date.today()
+        for text in ("oggi", "today", "heute", "Aujourd'hui", "hoy"):
+            self.assertEqual(i18n.parse_date(text), today, text)
+        self.assertEqual(i18n.parse_date("3/4/2026"), date(2026, 4, 3))
+        i18n.use("en")
+        self.assertIsNone(i18n.parse_date("3/4/2026"))  # aprile o marzo? meglio chiedere
+        self.assertEqual(i18n.parse_date("12/18/2026"), date(2026, 12, 18))
+        self.assertEqual(i18n.parse_date("18 Dec 2026"), date(2026, 12, 18))
+        self.assertIsNone(i18n.parse_date("31/02/2026"))
+
+    def test_language_of_the_computer(self):
+        clean = {name: "" for name in ("LC_ALL", "LC_MESSAGES", "LANG")}
+        with mock.patch.object(i18n, "_windows_language", lambda: ""), mock.patch.object(i18n, "_mac_language", lambda: ""):
+            for value, expected in (("de_AT.UTF-8", "de"), ("pt_BR.UTF-8", "pt"), ("ja_JP.UTF-8", "en"), ("C.UTF-8", ""), ("", "")):
+                with mock.patch.dict(os.environ, {**clean, "LANG": value}):
+                    self.assertEqual(i18n.detect(), expected, value)
+
+    def test_every_command_and_option_has_an_english_name(self):
+        for code in ("it", "en"):
+            i18n.use(code)
+            parser = gestionale.build_parser()
+            commands = parser._subparsers._group_actions[0].choices
+            for italian, english in names.COMMANDS.items():
+                self.assertIs(commands[italian], commands[english])
+            for command in set(commands.values()):
+                for action in command._actions:
+                    for flag in action.option_strings:
+                        known = {*names.OPTIONS, *names.OPTIONS.values(), "-h", "--help", "--json", "--logo"}
+                        self.assertIn(flag, known)
+        for key in {**storage.DEFAULT_CONFIG, **storage.DEFAULT_PROJECT}:
+            if key != "progetti":
+                self.assertIn(key, names.SETTINGS)
 
 
 class Branding(unittest.TestCase):
@@ -1103,14 +1313,20 @@ class Package(unittest.TestCase):
                 self.assertNotIn("timeout", handler)  # secondi per Claude Code, millisecondi per Gemini
 
     def test_every_command_is_documented(self):
-        text = (ROOT / "skills" / "gestionale" / "references" / "comandi.md").read_text(encoding="utf-8")
-        parser = gestionale.build_parser()
-        commands = parser._subparsers._group_actions[0].choices
-        for name in commands:
-            self.assertIn(f"`{name}", text)
+        italian = (ROOT / "docs" / "it" / "comandi.md").read_text(encoding="utf-8")
+        english = (ROOT / "skills" / "gestionale" / "references" / "commands.md").read_text(encoding="utf-8")
+        for command, translated in names.COMMANDS.items():
+            self.assertIn(f"`{command}", italian)
+            self.assertIn(f"`{translated}", english)
         for key in storage.DEFAULT_CONFIG:
             if key != "progetti":
-                self.assertIn(f"`{key}`", text)
+                self.assertIn(f"`{key}`", italian)
+                self.assertIn(f"`{names.SETTINGS[key]}`", english)
+
+    def test_links_between_documents_work(self):
+        for page in (*ROOT.glob("*.md"), *ROOT.glob("docs/**/*.md"), *ROOT.glob("skills/**/*.md")):
+            for target in re.findall(r"\]\(([^)#:]+)(?:#[^)]*)?\)", page.read_text(encoding="utf-8")):
+                self.assertTrue((page.parent / target).exists(), f"{page.name}: {target}")
 
 
 if __name__ == "__main__":

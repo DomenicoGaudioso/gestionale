@@ -1,0 +1,103 @@
+# Where the numbers come from
+
+In Italian: [docs/it/metodo.md](https://github.com/DomenicoGaudioso/gestionale/blob/main/docs/it/metodo.md).
+
+## Who each request belongs to
+
+The **job** comes from the folder where the work happens, or from folders and words linked with `job`.
+
+The **activity** is decided for every single request. The first available indication wins:
+
+1. what the user decided;
+2. what the automatic analysis understood by reading the request;
+3. the clues: branch name, ticket number, folder or files changed;
+4. with none of these, the activity of the nearest request in the same session, then the title of the session, then "Miscellaneous".
+
+The hours of the activities always add up to the hours of the job.
+
+## What the analysis can do
+
+It receives the first 160 characters of each request, the names of the files touched and the names of the known activities. It answers with a text that the program checks: it has no tools and cannot touch files.
+
+| It decides | It only proposes |
+|---|---|
+| activity of each request | client |
+| description of activities and days | deadline, expense |
+| status `in progress` or `ready` | revision asked by the client, delivery |
+
+What the user wrote or confirmed is never changed. It starts by itself when there are at least 5 new requests, or one older than a day, and never more often than every 3 hours. It reads at most 180 requests per round, starting from the latest: the past is completed in the following rounds.
+
+## Value of the product
+
+The job is broken down into deliverables, like the items of an estimate.
+
+- A deliverable is worth **unit price × quantity**. Without a price it is worth **reference hours × quantity × rate**: reference hours are those such a job normally takes in the trade, not the ones spent.
+- **Adjustments** are percentages on the total of the deliverables, each with a reason: urgency, responsibility, rights transferred, regular client. They add up.
+- If there is an **agreed price**, that one counts. In documents with `--with-prices` it is spread over the deliverables in proportion to their value.
+
+Example: report 500, two drawings of 3 hours at 50 per hour, urgency +10%. 500 + 300 = 800, plus 80 makes 880.
+
+## The three bases
+
+| Basis | Fee |
+|---|---|
+| `hours` | billable hours × rate, plus the share of subscriptions if `charge_ai` is on |
+| `product` | agreed price or value of the deliverables, plus revisions beyond the included ones |
+| `both` | like `product`, plus the hours of type `extra` × rate |
+
+Expenses to charge are always added separately. With `product` extra hours are not invoiced: the dashboard warns if there are any.
+
+## Internal threshold and yield
+
+They are for you, not for the client.
+
+- **Internal threshold** = the larger of billable and planned hours × rate, plus share of subscriptions and expenses at your own cost. Below it the job yields less than your rate.
+- **Yield per hour** = (fee − share of subscriptions − expenses at your own cost) ÷ hours. It uses the larger of hours worked and planned.
+- **Payback for the client**, if you know the yearly benefit = fee ÷ benefit of one month. It supports the price.
+
+## Hours of the person
+
+Each log becomes a sequence of turns: a request written by a person and the AI work that follows.
+
+1. **While the AI works** at most the first 10 minutes of each request count (`max_watch_min`). The rest is unattended processing, not your time.
+2. **Between the answer and the next request** time counts if it does not exceed 15 minutes (`max_break_min`): it is reading, testing, thinking. Beyond that it is a break and does not count at all.
+3. **At the start and end** of each stretch of work 2 minutes are added (`margin_min`).
+4. **Parallel sessions**: time is split equally between the activities under way at that moment. One hour on the clock stays one hour.
+5. **Automatic requests** (scripts, scheduled tasks, agents) do not count as presence.
+6. Time across midnight is split between the two days.
+
+Example: request at 10:00, answer at 10:05, new request at 10:15, answer at 10:18. That makes 2 + 18 + 2 = 22 minutes.
+
+It is a cautious estimate: work done without AI must be added with `log`.
+
+**Billable hours** are rounded to the nearest quarter of an hour per day, job and type (`round_min`). Internal jobs and the types `fix` and `not billable` are not invoiced.
+
+## Share of the subscriptions
+
+The monthly cost is split between all jobs, internal ones included, in proportion to the hours spent with AI in that month. For the current month only the part already accrued counts.
+
+## Dashboard alerts
+
+| Alert | When |
+|---|---|
+| Deadline | 7 days or fewer are left, or it has passed, and deliverables remain |
+| Planned hours | 80% used, or exceeded |
+| Price | missing, or yielding less than the rate |
+| Extra hours | there are extra hours with the `product` basis |
+| Revisions | beyond the included ones |
+| To invoice | everything ready or delivered, or job closed, with an amount left |
+| No activity | nothing for 10 days |
+
+## Invoice breakdown
+
+With `tax_scheme simple` one tax, with the name and rate you choose, is added to the total of fee and expenses. The other two schemes are Italian:
+
+| | Ordinary | Flat-rate |
+|---|---|---|
+| Professional pension fund | on fee and reimbursements | on fee and reimbursements |
+| INPS 4% | on the fee | on the fee |
+| VAT | on fee, reimbursements and fund | no |
+| Withholding tax 20% | on the fee (and INPS), not on itemised reimbursements | no |
+| Stamp duty 2 € | no | above 77.47 € |
+
+The breakdown is indicative: check it with your accountant.

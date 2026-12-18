@@ -1,0 +1,10 @@
+name: Idea, language or tool / Idea, lingua o strumento
+description: Something to add or improve. / Qualcosa da aggiungere o migliorare.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you need, and for which kind of work? / Cosa ti serve, e per quale tipo di lavoro?
+    validations:
+      required: true

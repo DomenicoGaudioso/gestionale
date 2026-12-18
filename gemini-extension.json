@@ -1,5 +1,5 @@
 {
   "name": "gestionale",
-  "version": "0.3.0",
-  "description": "Il gestionale delle commesse che si compila da solo mentre lavori con l'IA: attività, ore, valore, scadenze, offerte e rendiconti con il tuo logo."
+  "version": "0.4.0",
+  "description": "Job tracking that fills itself in while you work with AI: activities, hours, value, deadlines, quotes and statements with your logo, in any language. Il gestionale delle commesse che si compila da solo."
 }

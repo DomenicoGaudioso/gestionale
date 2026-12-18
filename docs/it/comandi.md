@@ -1,5 +1,7 @@
 # Comandi
 
+Ogni comando, opzione e impostazione funziona anche in inglese: vedi [commands.md](../../skills/gestionale/references/commands.md).
+
 Date: `18/12/2026`, `2026-12-18`, `oggi`, `ieri`. Ore: `1,5`, `1:30`, `45m`. Importi: `1.234,56` o `1234.56`.
 `C` è il nome della commessa, anche scritto in parte se non è ambiguo. Una commessa nasce da sola quando si lavora in una cartella, oppure con `commessa NOME`.
 
@@ -66,8 +68,8 @@ Una consegna vale `prezzo × quantita`. Senza prezzo vale `ore_riferimento × qu
 | Comando | Cosa fa |
 |---|---|
 | `prezzo C [--json]` | compenso secondo ore, prodotto ed entrambi; soglia interna e resa |
-| `offerta C [--validita 30] [--con-prezzi] [--uscita CARTELLA]` | offerta per il cliente |
-| `rendiconto C [--con-prezzi] [--con-ore] [--interno] [--uscita CARTELLA]` | documento a lavoro svolto, o scheda riservata |
+| `offerta C [--validita 30] [--con-prezzi] [--lingua L] [--uscita CARTELLA]` | offerta per il cliente |
+| `rendiconto C [--con-prezzi] [--con-ore] [--interno] [--lingua L] [--uscita CARTELLA]` | documento a lavoro svolto, o scheda riservata |
 | `fattura C [--al DATA] [--importo N --spese N]` | prospetto con cassa, IVA, ritenuta |
 | `fatturato C IMPORTO [--fino-a D] [--numero N] [--data D]` | segna una fattura emessa, senza cassa e IVA |
 
@@ -104,6 +106,15 @@ Con il criterio `ore` il rendiconto parte dal giorno dopo l'ultima fattura e acc
 
 Tipi: `lavoro`, `revisione`, `extra` (fuori dalle consegne), `correzione` e `non fatturabile` (restano solo nel registro).
 
+## Lingua
+
+| Comando | Effetto |
+|---|---|
+| `lingua` | lingua in uso e lingue disponibili |
+| `lingua CODICE` | la sceglie; `lingua auto` torna a quella del computer |
+| `lingua CODICE --modello FILE` | scrive i testi da tradurre per una lingua nuova |
+| `lingua CODICE --carica FILE` | li carica e li usa |
+
 ## Commessa
 
 `commessa NOME` con una o più opzioni:
@@ -111,6 +122,7 @@ Tipi: `lavoro`, `revisione`, `extra` (fuori dalle consegne), `correzione` e `non
 | Opzione | Significato |
 |---|---|
 | `--cliente TESTO` | nome sui documenti |
+| `--lingua CODICE` | lingua dei documenti per questo cliente |
 | `--criterio ore\|prodotto\|entrambi` | da cosa nasce il prezzo |
 | `--prezzo N` / `--senza-prezzo` | prezzo concordato per le consegne, oppure ritorno al loro valore |
 | `--ore-previste N` | ore che prevedi di dedicarci: servono agli avvisi e alla soglia interna |
@@ -131,6 +143,7 @@ Tipi: `lavoro`, `revisione`, `extra` (fuori dalle consegne), `correzione` e `non
 
 | Chiave | Partenza | Significato |
 |---|---|---|
+| `lingua` | quella del computer | `it`, `en`, `es`, `fr`, `de`, `pt` o una aggiunta da te |
 | `studio` | | nome dell'azienda o del professionista |
 | `recapiti` | | indirizzo, email, partita IVA: righe separate da `\|` |
 | `logo` | | file PNG, JPG, SVG, WebP o GIF fino a 2 MB; `no` per toglierlo |
@@ -143,7 +156,8 @@ Tipi: `lavoro`, `revisione`, `extra` (fuori dalle consegne), `correzione` e `non
 | `presidio_max_min` | 10 | minuti per richiesta in cui stai seguendo l'IA |
 | `margine_min` | 2 | minuti per scrivere la prima richiesta e leggere l'ultima risposta |
 | `arrotonda_min` | 15 | passo delle ore fatturabili per giornata; 0 per non arrotondare |
-| `regime` | nessuno | `ordinario`, `forfettario`, `nessuno` |
+| `regime` | nessuno | `ordinario`, `forfettario`, `semplice` (una sola imposta sul totale, per chi lavora fuori dall'Italia), `nessuno` |
+| `nome_imposta` | IVA | nome dell'imposta nei documenti |
 | `cassa` | nessuna | nome della cassa (`Inarcassa`, `Cassa Forense`…), `inps` o `nessuna` |
 | `aliquota_cassa`, `aliquota_iva`, `aliquota_ritenuta` | 4%, 22%, 20% | da cambiare secondo il caso |
 | `ritenuta` | sì | `no` per le società e per chi lavora con privati |

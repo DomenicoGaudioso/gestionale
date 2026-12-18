@@ -4,12 +4,12 @@
     "name": "Domenico Gaudioso",
     "url": "https://github.com/DomenicoGaudioso"
   },
-  "description": "Il gestionale delle commesse che si compila da solo mentre lavori con l'IA: attività, ore, valore, scadenze, offerte e rendiconti con il tuo logo.",
+  "description": "Job tracking that fills itself in while you work with AI: activities, hours, value, deadlines, quotes and statements with your logo, in any language. Il gestionale delle commesse che si compila da solo.",
   "plugins": [
     {
       "name": "gestionale",
       "source": "./",
-      "description": "Il gestionale delle commesse che si compila da solo mentre lavori con l'IA: attività, ore, valore, scadenze, offerte e rendiconti con il tuo logo.",
+      "description": "Job tracking that fills itself in while you work with AI: activities, hours, value, deadlines, quotes and statements with your logo, in any language. Il gestionale delle commesse che si compila da solo.",
       "category": "productivity"
     }
   ]

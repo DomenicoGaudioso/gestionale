@@ -1,5 +1,7 @@
 # Come si arriva ai numeri
 
+English: [method.md](../../skills/gestionale/references/method.md)
+
 ## Di chi è ogni richiesta
 
 La **commessa** viene dalla cartella in cui si lavora, o da cartelle e parole associate con `commessa`.
@@ -87,6 +89,8 @@ Il costo mensile si divide fra tutte le commesse, interne comprese, in proporzio
 | Ferma | nessuna attività da 10 giorni |
 
 ## Prospetto di fattura
+
+Con `regime semplice` si aggiunge una sola imposta, con nome e aliquota scelti da te, al totale di compenso e spese. Serve a chi lavora fuori dall'Italia. Gli altri due regimi sono italiani:
 
 | | Ordinario | Forfettario |
 |---|---|---|

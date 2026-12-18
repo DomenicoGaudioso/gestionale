@@ -1,7 +1,7 @@
 {
   "name": "gestionale",
-  "version": "0.3.0",
-  "description": "Il gestionale delle commesse che si compila da solo mentre lavori con l'IA: attività, ore, valore, scadenze, offerte e rendiconti con il tuo logo.",
+  "version": "0.4.0",
+  "description": "Job tracking that fills itself in while you work with AI: activities, hours, value, deadlines, quotes and statements with your logo, in any language. Il gestionale delle commesse che si compila da solo.",
   "author": {
     "name": "Domenico Gaudioso",
     "url": "https://github.com/DomenicoGaudioso"
@@ -10,18 +10,22 @@
   "repository": "https://github.com/DomenicoGaudioso/gestionale",
   "license": "MIT",
   "keywords": [
+    "job-tracking",
+    "timesheet",
+    "time-tracking",
+    "quotes",
+    "invoicing",
+    "freelance",
     "commesse",
     "preventivi",
     "rendiconto",
-    "fatturazione",
-    "time-tracking",
-    "quotes"
+    "fatturazione"
   ],
   "skills": "./skills/",
   "interface": {
     "displayName": "Gestionale",
-    "shortDescription": "Il gestionale che si compila da solo",
-    "longDescription": "Riconosce da solo commesse e attività dalle sessioni di lavoro con l'IA, conta le ore, propone clienti, scadenze e revisioni da confermare, prepara offerte e rendiconti con il tuo logo e tiene un cruscotto sempre aggiornato.",
+    "shortDescription": "Job tracking that fills itself in",
+    "longDescription": "Recognises jobs and activities from your AI work sessions, counts the hours, proposes clients, deadlines and revisions to confirm, prepares quotes and statements with your logo and keeps a dashboard up to date. In English, Italian, Spanish, French, German, Portuguese, or any language you add.",
     "developerName": "Domenico Gaudioso",
     "category": "Productivity"
   },

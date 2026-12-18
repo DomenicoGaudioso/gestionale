@@ -157,7 +157,7 @@ def area_of_turn(hints: dict, root: str) -> str:
     for match in ISSUE.finditer(hints.get("t", "")):
         code = match.group(0)
         if not STANDARDS.match(code):
-            return f"Richiesta {code}"
+            return f"Ticket {code}"
     areas = Counter(filter(None, (_area_of_file(name, root) for name in hints.get("f") or [])))
     specific = Counter({name: count for name, count in areas.items() if name not in ("Configurazione", "Documentazione")})
     chosen = specific or areas

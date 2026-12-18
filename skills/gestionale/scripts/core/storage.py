@@ -10,7 +10,11 @@ import shutil
 import time
 from pathlib import Path
 
+from .i18n import t
+
 DEFAULT_CONFIG = {
+    # Vuota: quella del computer.
+    "lingua": "",
     "studio": "",
     "recapiti": "",
     "logo": "",
@@ -25,6 +29,8 @@ DEFAULT_CONFIG = {
     "abbonamenti_mensili": 0.0,
     "addebita_ia": True,
     "regime": "nessuno",
+    # Vuoto: IVA, nella lingua in uso.
+    "nome_imposta": "",
     "cassa": "nessuna",
     "aliquota_cassa": 0.04,
     "aliquota_iva": 0.22,
@@ -53,10 +59,11 @@ DEFAULT_PROJECT = {
     "studio": None,
     "recapiti": None,
     "logo": None,
+    "lingua": None,
 }
 
 # Valori della commessa che, se mancano, si prendono dalle impostazioni generali.
-INHERITED = ("criterio", "tariffa", "ritenuta", "studio", "recapiti", "logo")
+INHERITED = ("criterio", "tariffa", "ritenuta", "studio", "recapiti", "logo", "lingua")
 
 DEFAULT_ENTRIES = {
     "prossimo_id": 1,
@@ -118,8 +125,7 @@ def _read_json(path: Path, default: dict) -> dict:
             stored = json.load(handle)
     except (OSError, ValueError) as error:
         raise GestionaleError(
-            f"Non riesco a leggere {path} ({error}). "
-            f"Se è danneggiato, la copia precedente è {path.name}.bak nella stessa cartella."
+            t("Cannot read {path} ({error}). If it is damaged, the previous copy is {name}.bak in the same folder.", path=path, error=error, name=path.name)
         ) from error
     base.update(stored)
     return base
@@ -170,7 +176,7 @@ def locked(wait_seconds: float = 10.0):
                     lock.unlink()
                     continue
             if time.time() > deadline:
-                raise GestionaleError("Il registro è occupato da un'altra sessione: riprova tra poco.")
+                raise GestionaleError(t("The register is in use by another session: try again shortly."))
             time.sleep(0.1)
     try:
         yield

@@ -1,5 +1,7 @@
 # Aggiungere uno strumento
 
+English: [adding-a-tool.md](../adding-a-tool.md)
+
 Ci sono due strade. La prima non richiede di toccare il codice.
 
 ## 1. Con un hook
@@ -60,7 +62,7 @@ Cose da controllare, perché cambiano il totale delle ore:
 - **Gli orari devono essere quelli dei messaggi**, non quelli del file.
 - **Il codice della sessione deve restare lo stesso** a ogni lettura, altrimenti le ore raddoppiano.
 
-Parti sempre da un registro vero: i formati cambiano spesso e le descrizioni in rete sono vecchie. Aggiungi poi un caso in `tests/test_gestionale.py` con la stessa struttura e dati inventati, e indica nel README la versione provata.
+Parti sempre da un registro vero: i formati cambiano spesso e le descrizioni in rete sono vecchie. Aggiungi poi un caso in `tests/test_gestionale.py` con la stessa struttura e dati inventati, e indica nei due README la versione provata.
 
 ## Struttura della repo
 
@@ -71,6 +73,7 @@ skills/gestionale/        la skill, uguale per tutti gli strumenti
   scripts/gestionale.py   riga di comando
   scripts/core/             motore: raccolta, attività, analisi, ore, prezzi, documenti, cruscotto
   scripts/core/adapters/    un file per ogni strumento
+  scripts/core/languages/   un file per ogni lingua
 hooks/hooks.json            apertura e chiusura, letto da Claude Code e Gemini CLI
 hooks/claude.json           dopo ogni risposta, in Claude Code
 hooks/codex.json            apertura, risposta e chiusura, in Codex

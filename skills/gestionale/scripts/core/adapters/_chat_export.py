@@ -9,6 +9,7 @@ import json
 import zipfile
 from pathlib import Path
 
+from ..i18n import t
 from ..storage import GestionaleError
 from .base import ACTIVITY, HUMAN, build_session, to_ms
 
@@ -53,11 +54,11 @@ def _chatgpt(conversation: dict):
 
 def read_export(path: Path) -> list:
     if not path.exists():
-        raise GestionaleError(f"Non trovo il file {path}.")
+        raise GestionaleError(t("Cannot find the file {path}.", path=path))
     try:
         documents = _documents(path)
     except (OSError, ValueError, zipfile.BadZipFile) as error:
-        raise GestionaleError(f"Non riesco a leggere {path.name}: {error}") from error
+        raise GestionaleError(t("Cannot read {name}: {error}", name=path.name, error=error)) from error
     sessions = []
     recognized = False
     for document in documents:
@@ -73,7 +74,6 @@ def read_export(path: Path) -> list:
                 sessions.append(session)
     if not recognized:
         raise GestionaleError(
-            f"{path.name} non contiene conversazioni di claude.ai o ChatGPT. "
-            "Serve il file conversations.json, oppure lo .zip dell'esportazione."
+            t("{name} contains no claude.ai or ChatGPT conversations. The file needed is conversations.json, or the .zip of the export.", name=path.name)
         )
     return sessions

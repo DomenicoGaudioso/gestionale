@@ -8,6 +8,7 @@ fa rileggere le richieste allo strumento di IA che le ha ricevute.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -30,15 +31,18 @@ from core import (  # noqa: E402
     branding,
     dashboard,
     evidence,
+    i18n,
     pricing,
     product,
     report,
     storage,
 )
 from core import hours as hr  # noqa: E402
+from core import names as terms  # noqa: E402
 from core.adapters import _chat_export  # noqa: E402
 from core.attribution import UNASSIGNED, attribute, project_of  # noqa: E402
 from core.collect import collect, store_session  # noqa: E402
+from core.i18n import t  # noqa: E402
 from core.storage import GestionaleError  # noqa: E402
 
 number = report.number
@@ -48,28 +52,17 @@ number = report.number
 
 
 def parse_day(text: str) -> date:
-    value = text.strip().lower()
-    if value == "oggi":
-        return date.today()
-    if value == "ieri":
-        return date.today() - timedelta(days=1)
-    for pattern in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%d/%m/%y"):
-        try:
-            return datetime.strptime(value, pattern).date()
-        except ValueError:
-            continue
-    raise argparse.ArgumentTypeError(f"data non valida: {text} (usa 18/12/2026, oggi o ieri)")
+    value = i18n.parse_date(text)
+    if value:
+        return value
+    raise argparse.ArgumentTypeError(t("invalid date: {text} (use 2026-12-18, today or yesterday)", text=text))
 
 
 def parse_number(text: str) -> float:
-    """Accetta 1.234,56 - 1234,56 - 1234.56."""
-    value = text.strip().replace("€", "").replace(" ", "")
-    if "," in value:
-        value = value.replace(".", "").replace(",", ".")
-    try:
-        return float(value)
-    except ValueError as error:
-        raise argparse.ArgumentTypeError(f"numero non valido: {text}") from error
+    value = i18n.parse_number(text)
+    if value is None:
+        raise argparse.ArgumentTypeError(t("invalid number: {text}", text=text))
+    return value
 
 
 def parse_hours(text: str) -> float:
@@ -83,7 +76,7 @@ def parse_hours(text: str) -> float:
     else:
         result = parse_number(value.rstrip("h "))
     if not 0 < result <= 24:
-        raise argparse.ArgumentTypeError(f"ore fuori scala per una giornata: {text}")
+        raise argparse.ArgumentTypeError(t("hours out of range for one day: {text}", text=text))
     return result
 
 
@@ -104,11 +97,11 @@ def period_of(options) -> tuple:
             try:
                 first = datetime.strptime(month, "%Y-%m").date()
             except ValueError as error:
-                raise GestionaleError(f"Mese non valido: {month} (usa 2026-12)") from error
+                raise GestionaleError(t("Invalid month: {month} (use 2026-12)", month=month)) from error
         following = (first + timedelta(days=32)).replace(day=1)
         return first, following - timedelta(days=1)
     if start and end and end < start:
-        raise GestionaleError("La data finale viene prima di quella iniziale.")
+        raise GestionaleError(t("The end date comes before the start date."))
     return start, end
 
 
@@ -144,7 +137,8 @@ def print_json(content) -> None:
             }
         raise TypeError(type(value))
 
-    print(json.dumps(content, ensure_ascii=False, indent=1, default=convert))
+    plain = json.loads(json.dumps(content, ensure_ascii=False, default=convert))
+    print(json.dumps(terms.outward(plain), ensure_ascii=False, indent=1))
 
 
 # --- Dati -------------------------------------------------------------------
@@ -184,9 +178,9 @@ class Workspace:
         if len(partial) == 1:
             return partial[0]
         if partial:
-            raise GestionaleError(f"«{text}» corrisponde a più commesse: {', '.join(partial)}.")
-        known = ", ".join(names) or "nessuna"
-        raise GestionaleError(f"Non conosco la commessa «{text}». Commesse presenti: {known}.")
+            raise GestionaleError(t("\"{text}\" matches more than one job: {list}.", text=text, list=', '.join(partial)))
+        known = ", ".join(names) or t("(none)")
+        raise GestionaleError(t("I do not know the job \"{text}\". Existing jobs: {list}.", text=text, list=known))
 
     def write_dashboard(self, target: Path | None = None) -> Path:
         return dashboard.write(self.projects(), self.days, self.store, self.entries, self.config, target)
@@ -197,7 +191,7 @@ def refresh_dashboard() -> None:
     try:
         Workspace(refresh=False).write_dashboard()
     except Exception as error:
-        print(f"Cruscotto non aggiornato: {error}", file=sys.stderr)
+        print(t("Dashboard not updated: {error}", error=error), file=sys.stderr)
 
 
 def change_entries(action):
@@ -218,11 +212,11 @@ def command_aggiorna(options) -> None:
         return
     workspace = Workspace()
     outcome = workspace.outcome
-    print(f"Registri letti: {outcome['letti']} nuovi o cambiati.")
+    print(t("Logs read: {count} new or changed.", count=outcome['letti']))
     for tool, count in outcome["strumenti"].items():
-        print(f"  {tool}: {count} trovati")
+        print(t("  {tool}: {count} found", tool=tool, count=count))
     for error in outcome["errori"]:
-        print(f"  Non letto: {error}")
+        print(t("  Not read: {error}", error=error))
 
 
 def command_lavora(_options) -> None:
@@ -269,10 +263,10 @@ def command_automatico(_options) -> None:
 def command_attiva(options) -> None:
     if options.togli:
         automation.unschedule()
-        print("Lavoro periodico tolto. I dati restano.")
+        print(t("Periodic job removed. The data stay."))
         return
     when = automation.schedule(options.ogni)
-    print(f"Attivo: raccolta e cruscotto si aggiornano {when}, con qualunque strumento.")
+    print(t("On: collection and dashboard are updated {when}, with any tool.", when=when))
 
 
 def command_stato(_options) -> None:
@@ -280,59 +274,58 @@ def command_stato(_options) -> None:
     store = storage.load_sessions()
     last = store["ultima_raccolta"]
     print(f"Gestionale {__version__}")
-    print(f"Dati: {storage.data_dir()}")
-    print(f"Ultima raccolta: {datetime.fromtimestamp(last / 1000):%d/%m/%Y %H:%M}" if last else "Ultima raccolta: mai")
+    print(t("Data: {folder}", folder=storage.data_dir()))
+    moment = i18n.show_moment(datetime.fromtimestamp(last / 1000)) if last else t("never")
+    print(t("Latest collection: {when}", when=moment))
     tools = defaultdict(int)
     for session in store["sessioni"].values():
         tools[session["strumento"]] += 1
-    print("Sessioni in registro: " + (", ".join(f"{name} {count}" for name, count in sorted(tools.items())) or "nessuna"))
-    print(f"Strumenti letti da soli: {', '.join(adapter.NAME for adapter in adapters.load_all() if adapter.NAME != 'Eventi')}")
+    print(t("Sessions in the register: ") + (", ".join(f"{name} {count}" for name, count in sorted(tools.items())) or t("(none)")))
+    print(t("Tools read automatically: {tools}", tools=', '.join(adapter.NAME for adapter in adapters.load_all() if adapter.NAME != 'Eventi')))
     print()
     for key, value in config.items():
         if key != "progetti":
-            print(f"  {key} = {_show_setting(value)}")
+            print(f"  {terms.show_setting(key)} = {_show_setting(value)}")
     entries = storage.load_entries()
     waiting = analysis.pending(store, entries, config)
-    print(f"\nCruscotto: {dashboard.output_path()}")
-    print(f"Richieste ancora da capire: {len(waiting)}. Proposte da confermare: {len(analysis.open_proposals(entries, config))}.")
+    print(t("\nDashboard: {path}", path=dashboard.output_path()))
+    print(t("Requests still to understand: {requests}. Proposals to confirm: {proposals}.", requests=len(waiting), proposals=len(analysis.open_proposals(entries, config))))
     programs = [name for name in ("claude", "codex", "gemini") if analysis.find_program(name)]
-    print(f"Programmi disponibili per l'analisi: {', '.join(programs) or 'nessuno'}")
-    print(f"Lavoro periodico del sistema: {'attivo' if automation.is_scheduled() else 'non attivo'}")
+    print(t("Programs available for the analysis: {list}", list=", ".join(programs) or t("(none)")))
+    print(t("Periodic job of the system: {state}", state=t("on") if automation.is_scheduled() else t("off")))
     problem = storage.read_state("ultimo_errore") or {}
     errors = storage.read_state("analisi").get("errori") or ([problem["errore"]] if problem else [])
     for error in errors:
-        print(f"Ultimo problema: {error}")
+        print(t("Latest problem: {error}", error=error))
 
 
 def _show_setting(value) -> str:
     if isinstance(value, bool):
-        return "sì" if value else "no"
+        return t("yes") if value else t("no")
     if isinstance(value, float):
-        return f"{value:g}".replace(".", ",")
-    return str(value) if value != "" else "—"
+        return i18n.quantity(value)
+    return terms.show(str(value)) if value not in ("", None) else "—"
 
 
 CHOICES = {
-    "regime": ("nessuno", "ordinario", "forfettario"),
+    "regime": ("nessuno", "semplice", "ordinario", "forfettario"),
     "criterio": pricing.CRITERIA,
     "analisi_con": ("", "claude", "codex", "gemini"),
 }
 
 
 def parse_bool(text: str) -> bool:
-    value = text.strip().lower()
-    if value in ("sì", "si", "s", "true", "1", "vero"):
-        return True
-    if value in ("no", "n", "false", "0", "falso"):
-        return False
-    raise GestionaleError(f"Valore non valido: {text} (usa sì o no).")
+    value = i18n.parse_bool(text)
+    if value is None:
+        raise GestionaleError(t("Invalid value: {text} (use yes or no).", text=text))
+    return value
 
 
 def command_imposta(options) -> None:
-    key = options.chiave
+    key = terms.setting(options.chiave)
     if key == "progetti" or key not in storage.DEFAULT_CONFIG:
-        valid = ", ".join(name for name in storage.DEFAULT_CONFIG if name != "progetti")
-        raise GestionaleError(f"Impostazione sconosciuta: {key}. Disponibili: {valid}.")
+        valid = ", ".join(terms.show_setting(name) for name in storage.DEFAULT_CONFIG if name != "progetti")
+        raise GestionaleError(t("Unknown setting: {key}. Available: {list}.", key=options.chiave, list=valid))
     default = storage.DEFAULT_CONFIG[key]
     if isinstance(default, bool):
         value = parse_bool(options.valore)
@@ -344,25 +337,43 @@ def command_imposta(options) -> None:
         if options.valore.endswith("%") or (key.startswith("aliquota_") and value > 1):
             value = value / 100
         if value < 0:
-            raise GestionaleError("Il valore non può essere negativo.")
+            raise GestionaleError(t("The value cannot be negative."))
     elif key == "logo":
-        value = "" if options.valore.lower() in ("no", "nessuno") else branding.save_logo(options.valore, "generale")
+        value = "" if i18n.is_word("no", options.valore) else branding.save_logo(options.valore, "generale")
     elif key == "colore":
         value = branding.parse_color(options.valore)
     else:
         value = options.valore.strip()
         if key in CHOICES:
-            value = "" if key == "analisi_con" and value.lower() in ("no", "stesso") else value.lower()
-            if value not in CHOICES[key]:
-                raise GestionaleError(f"{key} può essere: {', '.join(filter(None, CHOICES[key]))}.")
+            same = key == "analisi_con" and (value.lower() in ("stesso", "same") or i18n.is_word("no", value))
+            value = "" if same else terms.canonical(value, filter(None, CHOICES[key]))
+            if not value and not same:
+                choices = ", ".join(terms.show(code) for code in CHOICES[key] if code)
+                raise GestionaleError(t("{setting} can be: {list}.", setting=terms.show_setting(key), list=choices))
+        elif key == "lingua":
+            value = _language_code(value)
     with storage.locked():
         config = storage.load_config()
         config[key] = value
         storage.save_config(config)
-    print(f"{key} = {_show_setting(value)}")
+    if key == "lingua":
+        set_language(config)
+    print(f"{terms.show_setting(key)} = {_show_setting(value)}")
 
 
 STATES = ("in corso", "in attesa", "conclusa")
+
+
+def _language_code(text: str) -> str:
+    """Vuoto per tornare alla lingua del computer."""
+    if not text or text.lower() == "auto":
+        return ""
+    code = i18n.supported(text)
+    if not code:
+        known = ", ".join(i18n.codes())
+        message = t("The language \"{text}\" is not there yet. Available: {list}.", text=text, list=known)
+        raise GestionaleError(message + " " + t("To add it: {command}.", command=terms.command(f"lingua {text} --modello FILE")))
+    return code
 
 
 def command_commessa(options) -> None:
@@ -374,10 +385,10 @@ def command_commessa(options) -> None:
                 name = known
         if options.elimina:
             if name not in config["progetti"]:
-                raise GestionaleError(f"«{name}» non ha impostazioni da eliminare.")
+                raise GestionaleError(t("\"{name}\" has no settings to delete.", name=name))
             del config["progetti"][name]
             storage.save_config(config)
-            print(f"Tolte le impostazioni di {name}. Le ore restano nel registro.")
+            print(t("Settings of {name} removed. The hours stay in the register.", name=name))
             return
         settings = config["progetti"].setdefault(name, {})
         simple = {
@@ -391,6 +402,7 @@ def command_commessa(options) -> None:
             "revisioni_incluse": options.revisioni_incluse,
             "studio": options.studio,
             "recapiti": options.recapiti,
+            "lingua": _language_code(options.lingua) if options.lingua is not None else None,
         }
         for key, value in simple.items():
             if value is not None:
@@ -398,7 +410,7 @@ def command_commessa(options) -> None:
         if options.senza_prezzo:
             settings["prezzo"] = None
         if options.logo is not None:
-            settings["logo"] = "" if options.logo.lower() == "no" else branding.save_logo(options.logo, f"commessa_{name}")
+            settings["logo"] = "" if i18n.is_word("no", options.logo) else branding.save_logo(options.logo, f"commessa_{name}")
         if options.interna is not None:
             settings["interno"] = parse_bool(options.interna)
         if options.ritenuta is not None:
@@ -418,14 +430,60 @@ def command_commessa(options) -> None:
             settings["criterio"] = pricing.BY_PRODUCT
             complete["criterio"] = pricing.BY_PRODUCT
         storage.save_config(config)
-    print(f"Commessa {name}")
+    print(t("Job {name}", name=name))
     for key, value in complete.items():
         if isinstance(value, list):
             value = ", ".join(value) or "—"
-        label = "interna" if key == "interno" else key
-        print(f"  {label} = {'—' if value is None else _show_setting(value)}")
+        label = "interna" if terms.italian() and key == "interno" else terms.show_setting(key)
+        print(f"  {label} = {_show_setting(value)}")
     if switched:
-        print("\nCon un prezzo concordato il criterio passa a «prodotto». Per sommare le ore extra: --criterio entrambi.")
+        print("\n" + t("With an agreed price the pricing basis becomes \"product\". To add the extra hours: {command}.", command=terms.command("commessa NOME --criterio entrambi") if terms.italian() else "`job NAME --basis both`"))
+
+
+def command_lingua(options) -> None:
+    """Sceglie la lingua, oppure ne aggiunge una tradotta dall'assistente."""
+    folder = storage.data_dir() / "lingue"
+    code = (options.codice or "").strip().lower()
+    if not code:
+        print(t("Language in use: {name}", name=i18n.name_of(i18n.current())))
+        print(t("Available: {list}", list=", ".join(f"{code} ({i18n.name_of(code)})" for code in i18n.codes())))
+        return
+    if options.modello:
+        target = Path(options.modello).expanduser()
+        target.write_text(json.dumps(i18n.template(), ensure_ascii=False, indent=1), encoding="utf-8")
+        print(t("Translate the values in {path}, leaving keys and words in curly brackets as they are.", path=target))
+        print(t("Then: {command}", command=terms.command(f"lingua {code} --carica {target}")))
+        return
+    if options.carica:
+        source = Path(options.carica).expanduser()
+        try:
+            texts, wrong = i18n.check(json.loads(source.read_text(encoding="utf-8-sig")))
+        except (OSError, ValueError, AttributeError) as error:
+            raise GestionaleError(t("Cannot read {source}: {error}", source=source, error=error)) from error
+        if not re.fullmatch(r"[a-z]{2,3}(-[a-z0-9]{2,8})*", code):
+            raise GestionaleError(t("\"{text}\" is not a language code: use for example {example}.", text=code, example="ja"))
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{code}.json").write_text(json.dumps(texts, ensure_ascii=False, indent=1), encoding="utf-8")
+        i18n.add_folder(None)
+        i18n.add_folder(folder)
+        print(t("{n} texts loaded, {wrong} left in English.", n=len(texts) - 1, wrong=len(wrong)))
+        for text in wrong[:10]:
+            print(f"  {text}")
+    options.chiave, options.valore = "lingua", code
+    command_imposta(options)
+
+
+def set_language(config: dict) -> None:
+    """La lingua scelta, altrimenti quella del computer. I lavori pianificati usano l'ultima vista."""
+    i18n.add_folder(storage.data_dir() / "lingue")
+    chosen = os.environ.get("GESTIONALE_LINGUA") or config["lingua"]
+    if not chosen:
+        chosen = i18n.detect()
+        known = storage.read_state("lingua").get("codice") or ""
+        if chosen and chosen != known and storage.data_dir().exists():
+            storage.write_state("lingua", {"codice": chosen})
+        chosen = chosen or known
+    i18n.use(chosen)
 
 
 # --- Il lavoro e il prodotto ------------------------------------------------
@@ -464,31 +522,33 @@ def command_lavoro(options) -> None:
 def _print_work(content: dict, with_requests: bool) -> None:
     print(f"{content['commessa']}{' – ' + content['cliente'] if content['cliente'] else ''}")
     if not content["cartelle"]:
-        print("\nNessuna cartella di questa commessa su questo computer. Indicala con `commessa NOME --cartella PERCORSO`.")
+        print("\n" + t("No folder of this job on this computer. Give it with {command}.", command=terms.command("commessa NOME --cartella PERCORSO")))
     for folder in content["cartelle"]:
-        print(f"\nCartella {folder['cartella']}")
-        counts = ", ".join(f"{name} {count}" for name, count in folder["file"].items())
-        print(f"Contenuto: {counts or 'vuota'}{' (elenco parziale)' if folder['elenco_parziale'] else ''}")
+        print(t("\nFolder {folder}", folder=folder['cartella']))
+        counts = ", ".join(f"{terms.show(name)} {count}" for name, count in folder["file"].items())
+        partial = f" ({t('partial list')})" if folder["elenco_parziale"] else ""
+        print(t("Contents: {list}", list=counts or t("empty")) + partial)
         if folder["righe_di_codice"]:
-            print(f"Codice: {folder['righe_di_codice']} righe, {folder['file_di_collaudo']} file di collaudo")
+            print(t("Code: {lines} lines, {tests} test files", lines=folder['righe_di_codice'], tests=folder['file_di_collaudo']))
         if folder["presentazione"]:
-            print("Presentazione:")
+            print(t("Introduction:"))
             print("  " + folder["presentazione"].replace("\n", "\n  "))
         if folder["moduli"]:
-            print("Moduli principali:")
+            print(t("Main modules:"))
             for item in folder["moduli"]:
-                print(f"  {item['file']} ({item['righe']} righe) {item['cosa_fa']}".rstrip())
+                print(t("  {file} ({lines} lines) {what}", file=item['file'], lines=item['righe'], what=item['cosa_fa']).rstrip())
         if folder["documenti"]:
-            print("Documenti, modelli e disegni:")
+            print(t("Documents, models and drawings:"))
             for item in folder["documenti"]:
                 print(f"  {item['modificato']}  {item['file']} ({item['kb']} KB)")
         if folder["versioni"]:
             shown = folder["versioni"][:60]
-            print(f"Versioni salvate con git: {len(folder['versioni'])}{', le ultime 60' if len(folder['versioni']) > 60 else ''}")
+            latest = ", " + t("the latest {n}", n=60) if len(folder["versioni"]) > 60 else ""
+            print(t("Versions saved with git: {n}", n=len(folder["versioni"])) + latest)
             for item in shown:
-                print(f"  {item['data']}  {item['testo']} ({item['file']} file)")
+                print(t("  {date}  {text} ({file} files)", date=item['data'], text=item['testo'], file=item['file']))
         elif folder["file_recenti"]:
-            print("File modificati nel periodo:")
+            print(t("Files changed in the period:"))
             for item in folder["file_recenti"]:
                 print(f"  {item['modificato']}  {item['file']}")
     if content["giornate"]:
@@ -497,13 +557,14 @@ def _print_work(content: dict, with_requests: bool) -> None:
             print(f"  {item['data'].isoformat()}  {item['attivita'][:160]}")
     if with_requests:
         found = content["richieste"]
-        print(f"\nRichieste fatte all'IA: {len(found)}{', le ultime 80' if len(found) > 80 else ''}")
+        latest = ", " + t("the latest {n}", n=80) if len(found) > 80 else ""
+        print("\n" + t("Requests made to the AI: {n}", n=len(found)) + latest)
         for item in found[-80:]:
             print(f"  {item['data']}  {item['testo']}")
     if content["consegne_registrate"]:
-        print("\nConsegne già registrate:")
+        print(t("\nDeliverables already saved:"))
         for item in content["consegne_registrate"]:
-            print(f"  {item['nome']} ({item['stato']})")
+            print(f"  {item['nome']} ({terms.show(item['stato'])})")
 
 
 def command_prodotto(options) -> None:
@@ -513,7 +574,7 @@ def command_prodotto(options) -> None:
         try:
             raw = json.loads(source.read_text(encoding="utf-8-sig"))
         except (OSError, ValueError) as error:
-            raise GestionaleError(f"Non riesco a leggere {source}: {error}") from error
+            raise GestionaleError(t("Cannot read {source}: {error}", source=source, error=error)) from error
         card = product.clean(raw)
 
         def action(entries):
@@ -532,18 +593,19 @@ def command_prodotto(options) -> None:
         if text:
             print(text)
     if not value["consegne"]:
-        print("\nNessuna consegna registrata: usa `consegna` oppure `prodotto COMMESSA --da scheda.json`.")
+        commands = {"one": terms.command("consegna"), "two": terms.command("prodotto COMMESSA --da FILE")}
+        print("\n" + t("No deliverable saved: use {one} or {two}.", **commands))
         return
     print()
     rows = []
     for item in value["consegne"]:
-        amount = report.euro(item["importo"], config) if item["importo"] is not None else "da valutare"
-        rows.append([item["nome"], item["stato"], f"{report.quantity(item['quantita'])} {item['um']}", amount])
+        amount = report.euro(item["importo"], config) if item["importo"] is not None else t("to be priced")
+        rows.append([item["nome"], terms.show(item["stato"]), f"{report.quantity(item['quantita'])} {terms.show(item['um'])}", amount])
     for item in value["adeguamenti"]:
         rows.append([item["motivo"], "", f"{report.quantity(item['percentuale'])}%", report.euro(item["importo"], config)])
     if value["totale"] is not None:
-        rows.append(["Totale", "", "", report.euro(value["totale"], config)])
-    print_table(["Consegna", "Stato", "Quantità", "Importo"], rows, right=(3,))
+        rows.append([t("Total"), "", "", report.euro(value["totale"], config)])
+    print_table([t("Deliverable"), t("Status"), t("Quantity"), t("Amount")], rows, right=(3,))
 
 
 def command_consegna(options) -> None:
@@ -557,7 +619,7 @@ def command_consegna(options) -> None:
                 found = item
         if options.togli:
             if found is None:
-                raise GestionaleError(f"{project} non ha la consegna «{options.nome}».")
+                raise GestionaleError(t("{job} has no deliverable \"{name}\".", job=project, name=options.nome))
             card["consegne"].remove(found)
         else:
             updated = dict(found or {"nome": options.nome})
@@ -584,7 +646,8 @@ def command_consegna(options) -> None:
         return product.progress(card)
 
     done, total = change_entries(action)
-    print(f"{project}: {options.nome} {'tolta' if options.togli else 'registrata'}. Consegne completate: {done} su {total}.")
+    outcome = t("{name} removed", name=options.nome) if options.togli else t("{name} saved", name=options.nome)
+    print(f"{project}: {outcome}. " + t("Deliverables completed: {done} of {total}.", done=done, total=total))
 
 
 def command_listino(options) -> None:
@@ -604,20 +667,20 @@ def command_listino(options) -> None:
                 unit = item["ore_riferimento"] * rate
             if unit is None:
                 continue
-            rows.append([item["nome"], item["um"], report.euro(unit, config), project])
+            rows.append([item["nome"], terms.show(item["um"]), report.euro(unit, config), project])
     if not rows:
-        print("Nessun prezzo registrato.")
+        print(t("No price saved."))
         return
-    print_table(["Voce", "Unità", "Prezzo unitario", "Commessa"], rows, right=(2,))
+    print_table([t("Item"), t("Unit"), t("Unit price"), t("Job")], rows, right=(2,))
 
 
 def command_cruscotto(options) -> None:
     workspace = Workspace(refresh=not options.fermo)
     target = Path(options.uscita).expanduser() if options.uscita else None
     if target and target.is_dir():
-        target = target / "cruscotto.html"
+        target = target / f"{t('dashboard')}.html"
     path = workspace.write_dashboard(target)
-    print(f"Cruscotto: {path}")
+    print(t("Dashboard: {path}", path=path))
     if options.apri:
         webbrowser.open(path.resolve().as_uri())
 
@@ -643,41 +706,45 @@ def command_attivita(options) -> None:
         print_json(content)
         return
     if not content:
-        print("Nessuna attività in questo periodo.")
+        print(t("No activity in this period."))
         return
     for name, rows in content.items():
         total = sum(row["ore"] for row in rows)
-        print(f"{name}: {number(total)} ore")
+        print(t("{name}: {total} hours", name=name, total=number(total)))
         table = []
         for row in rows:
             share = f"{row['ore'] / total * 100:.0f}%" if total else "—"
-            table.append([row["nome"], number(row["ore"]), share, row["richieste"], report.show_date(row["al"])])
-        print_table(["Attività", "Ore", "Quota", "Richieste", "Ultimo giorno"], table, right=(1, 2, 3))
+            table.append([terms.show(row["nome"]), number(row["ore"]), share, row["richieste"], report.show_date(row["al"])])
+        print_table([t("Activity"), t("Hours"), t("Share"), t("Requests"), t("Last day")], table, right=(1, 2, 3))
         print()
     waiting = len(analysis.pending(workspace.store, workspace.entries, workspace.config))
     if waiting:
-        print(f"{waiting} richieste sono attribuite solo dagli indizi (file e rami). Per capirle meglio: `analisi`.")
+        print(t("{n} requests are assigned only from clues (files and branches). To understand them better: {command}.", n=waiting, command=terms.command("analisi")))
 
 
 def _change_activity(options) -> None:
     if not options.commessa:
-        raise GestionaleError("Indica la commessa.")
+        raise GestionaleError(t("Name the job."))
     workspace = Workspace()
     project = workspace.resolve(options.commessa)
     old, new = options.rinomina or options.sposta
-    known = {row["nome"].lower(): row["nome"] for row in hr.activity_totals(workspace.days, project)}
+    known = {}
+    for row in hr.activity_totals(workspace.days, project):
+        # «Varie» si può chiamare anche con il nome che ha nella lingua in uso.
+        known[row["nome"].lower()] = known[terms.show(row["nome"]).lower()] = row["nome"]
     for item in product.load(workspace.entries, project)["consegne"]:
         known.setdefault(item["nome"].lower(), item["nome"])
     if old.lower() not in known:
-        raise GestionaleError(f"{project} non ha l'attività «{old}». Attività: {', '.join(known.values()) or 'nessuna'}.")
+        raise GestionaleError(t("{job} has no activity \"{name}\". Activities: {list}.", job=project, name=old, list=", ".join(map(terms.show, known.values())) or t("(none)")))
     if options.rinomina:
         new = known.get(new.lower(), new)
         rule = {"a": new}
     else:
         new = existing_project(new)
         rule = {"a": known[old.lower()], "c": new}
+    old = known[old.lower()]
     if options.rinomina and new.lower() == old.lower():
-        raise GestionaleError("Il nome nuovo è uguale a quello vecchio.")
+        raise GestionaleError(t("The new name is the same as the old one."))
 
     def action(entries):
         # Se il nome nuovo era a sua volta un alias, quella regola non serve più.
@@ -698,7 +765,11 @@ def _change_activity(options) -> None:
             entries["prodotti"][new] = destination
 
     change_entries(action)
-    print(f"{project}: «{known[old.lower()]}» ora è {'in ' + new if options.sposta else '«' + new + '»'}. Vale anche per il futuro.")
+    if options.sposta:
+        text = t("\"{name}\" is now in {job}", name=terms.show(old), job=new)
+    else:
+        text = t("\"{old}\" is now \"{new}\"", old=terms.show(old), new=terms.show(new))
+    print(f"{project}: {text}. " + t("It also applies from now on."))
 
 
 def command_analisi(options) -> None:
@@ -707,28 +778,28 @@ def command_analisi(options) -> None:
     waiting = analysis.pending(workspace.store, workspace.entries, workspace.config)
     if options.domanda:
         if not waiting:
-            print("Non c'è nulla da capire: tutte le richieste sono già attribuite.")
+            print(t("Nothing to understand: every request is already assigned."))
             return
         batch = waiting[-analysis.BATCH :]
         storage.write_state("domanda", {"richieste": batch})
-        names = analysis.known_activities(workspace.days, workspace.entries)
+        known = analysis.known_activities(workspace.days, workspace.entries)
         print(analysis.INSTRUCTIONS)
-        print("\nSalva la risposta in un file e registrala con: analisi --risposta FILE\n")
-        print(analysis.build_question(batch, names))
+        print("\n" + t("Save the answer to a file and record it with {command}.", command=terms.command("analisi --risposta FILE")) + "\n")
+        print(analysis.build_question(batch, known, workspace.config))
         return
     if options.risposta:
         batch = storage.read_state("domanda").get("richieste")
         if not batch:
-            raise GestionaleError("Prima serve la domanda: `analisi --domanda`.")
+            raise GestionaleError(t("The question comes first: {command}.", command=terms.command("analisi --domanda")))
         try:
             answer = analysis.parse_answer(Path(options.risposta).expanduser().read_text(encoding="utf-8-sig"))
         except OSError as error:
-            raise GestionaleError(f"Non riesco a leggere {options.risposta}: {error}") from error
+            raise GestionaleError(t("Cannot read {file}: {error}", file=options.risposta, error=error)) from error
         counts = change_entries(lambda entries: analysis.apply_answer(entries, batch, answer))
         _print_analysis(counts, max(0, len(waiting) - counts["richieste"]))
         return
     if not waiting:
-        print("Non c'è nulla da capire: tutte le richieste sono già attribuite.")
+        print(t("Nothing to understand: every request is already assigned."))
         return
     outcome = analysis.run(workspace.store, workspace.entries, workspace.config, force=True)
     for error in outcome["errori"]:
@@ -738,35 +809,36 @@ def command_analisi(options) -> None:
 
 def _print_analysis(counts: dict, left: int) -> None:
     print(
-        f"Capite {counts['richieste']} richieste, {counts['attivita']} attività nuove, "
-        f"{counts['proposte']} proposte da confermare."
+        t("Understood {requests} requests, {activities} new activities, {proposals} proposals to confirm.", requests=counts['richieste'], activities=counts['attivita'], proposals=counts['proposte'])
     )
     if left:
-        print(f"Ne restano {left}: puoi leggerle tu con `analisi --domanda` e registrarle con `analisi --risposta FILE`.")
+        commands = {"one": terms.command("analisi --domanda"), "two": terms.command("analisi --risposta FILE")}
+        print(t("{n} are left: you can read them yourself with {one} and record them with {two}.", n=left, **commands))
 
 
 def command_proposte(options) -> None:
     entries = storage.load_entries()
-    found = analysis.open_proposals(entries, storage.load_config())
+    config = storage.load_config()
+    found = analysis.open_proposals(entries, config)
     if options.json:
-        print_json([{**item, "testo": analysis.describe_proposal(item)} for item in found])
+        print_json([{**item, "testo": analysis.describe_proposal(item, config["valuta"])} for item in found])
         return
     if not found:
-        print("Niente da confermare.")
+        print(t("Nothing to confirm."))
         return
-    rows = [[item["id"], item["commessa"], analysis.describe_proposal(item), item["perche"][:80]] for item in found]
-    print_table(["N.", "Commessa", "Proposta", "Da dove viene"], rows, right=(0,))
+    rows = [[item["id"], item["commessa"], analysis.describe_proposal(item, config["valuta"]), item["perche"][:80]] for item in found]
+    print_table([t("No."), t("Job"), t("Proposal"), t("Where it comes from")], rows, right=(0,))
 
 
 def _pick_proposals(entries: dict, config: dict, wanted: list) -> list:
     found = analysis.open_proposals(entries, config)
-    if [text.lower() for text in wanted] in (["tutte"], ["tutto"]):
+    if len(wanted) == 1 and (wanted[0].lower() in ("tutte", "tutto") or i18n.is_word("all", wanted[0])):
         return found
     chosen = []
     for text in wanted:
         match = [item for item in found if str(item["id"]) == text]
         if not match:
-            raise GestionaleError(f"Non c'è la proposta {text}: controlla con `proposte`.")
+            raise GestionaleError(t("There is no proposal {text}: check with {command}.", text=text, command=terms.command("proposte")))
         chosen.append(match[0])
     return chosen
 
@@ -781,7 +853,7 @@ def command_conferma(options) -> None:
     for line in done:
         print(line)
     if not done:
-        print("Niente da confermare.")
+        print(t("Nothing to confirm."))
 
 
 def command_scarta(options) -> None:
@@ -793,7 +865,7 @@ def command_scarta(options) -> None:
             item["stato"] = "scartata"
         return len(chosen)
 
-    print(f"Scartate: {change_entries(action)}. Non verranno riproposte.")
+    print(t("Discarded: {n}. They will not be proposed again.", n=change_entries(action)))
 
 
 # --- Ore --------------------------------------------------------------------
@@ -819,7 +891,7 @@ def command_riepilogo(options) -> None:
                 result["cliente"] or "—",
                 number(result["ore_misurate"]),
                 number(result["ore_fatturabili"]),
-                "interna" if settings["interno"] else result["criterio"],
+                terms.show("interna" if settings["interno"] else result["criterio"]),
                 number(result["totale_spese"]),
                 number(result["da_fatturare"]),
             ]
@@ -830,18 +902,20 @@ def command_riepilogo(options) -> None:
     if options.json:
         print_json({"dal": start, "al": end, "progetti": content, "ore_non_assegnate": round(unassigned, 4)})
         return
-    print(f"Periodo: {report.show_date(start) if start else 'inizio'} – {report.show_date(end) if end else 'oggi'}\n")
+    first = report.show_date(start) if start else t("start")
+    last = report.show_date(end) if end else t("today")
+    print(t("Period: {start} – {end}", start=first, end=last) + "\n")
     if not rows:
-        print("Nessuna ora registrata in questo periodo.")
+        print(t("No hours recorded in this period."))
     else:
         total = sum(result["ore_misurate"] for result in content)
         billable = sum(result["ore_fatturabili"] for result in content)
-        rows.append(["Totale", "", number(total), number(billable), "", "", ""])
-        headers = ["Commessa", "Cliente", "Ore", "Fatturabili", "Criterio", "Spese", "Da fatturare"]
+        rows.append([t("Total"), "", number(total), number(billable), "", "", ""])
+        headers = [t("Job"), t("Client"), t("Hours"), t("Billable"), t("Pricing basis"), t("Expenses"), t("To invoice")]
         print_table(headers, rows, right=(2, 3, 5, 6))
-        print("\n«Da fatturare» considera tutta la commessa, non solo il periodo.")
+        print(t("\n\"To invoice\" covers the whole job, not just the period."))
     if unassigned > 0.05:
-        print(f"\nOre senza commessa: {number(unassigned)}. Vedile con `sessioni --senza-commessa`.")
+        print("\n" + t("Hours without a job: {n}. See them with {command}.", n=number(unassigned), command=terms.command("sessioni --senza-commessa")))
     _warn_long_days(workspace, start, end)
 
 
@@ -851,7 +925,7 @@ def _warn_long_days(workspace: Workspace, start, end) -> None:
         totals[item.day] += item.total_ms / hr.HOUR
     for day, amount in sorted(totals.items()):
         if amount > 12:
-            print(f"\nDa controllare: il {report.show_date(day)} risultano {number(amount)} ore in tutto.")
+            print(t("\nTo check: {amount} hours in all on {day}.", day=report.show_date(day), amount=number(amount)))
 
 
 def command_giornate(options) -> None:
@@ -867,7 +941,7 @@ def command_giornate(options) -> None:
         rows.append(
             [
                 report.show_date(item.day),
-                item.project,
+                terms.show(item.project),
                 report.kind_label(item, settings),
                 number(item.total_ms / hr.HOUR),
                 number(hr.round_hours(item.total_ms, workspace.config)) if hr.is_billable(item, settings) else "—",
@@ -876,9 +950,9 @@ def command_giornate(options) -> None:
             ]
         )
     if not rows:
-        print("Nessuna ora registrata in questo periodo.")
+        print(t("No hours recorded in this period."))
         return
-    print_table(["Data", "Commessa", "Tipo", "Ore", "Fatturabili", "Richieste", "Attività"], rows, right=(3, 4, 5))
+    print_table([t("Date"), t("Job"), t("Type"), t("Hours"), t("Billable"), t("Requests"), t("Activity")], rows, right=(3, 4, 5))
 
 
 def command_sessioni(options) -> None:
@@ -903,25 +977,27 @@ def command_sessioni(options) -> None:
                 session_id,
                 report.show_date(first),
                 session["strumento"],
-                owner,
-                chosen,
+                terms.show(owner),
+                terms.show(chosen),
                 number(hr.session_hours(session, workspace.config)),
-                ", ".join(activities)[:60] or "—",
+                ", ".join(map(terms.show, activities))[:60] or "—",
                 (session["titolo"] or session["prima_richiesta"] or "—")[:50],
             ]
         )
     rows.sort(key=lambda row: row[0])
     if not rows:
-        print("Nessuna sessione.")
+        print(t("No sessions."))
         return
     print_table(
-        ["Sessione", "Inizio", "Strumento", "Commessa", "Tipo", "Ore", "Attività", "Titolo"], [row[1:] for row in rows], right=(5,)
+        [t("Session"), t("Start"), t("Tool"), t("Job"), t("Type"), t("Hours"), t("Activity"), t("Title")], [row[1:] for row in rows], right=(5,)
     )
 
 
 def command_assegna(options) -> None:
     if not options.commessa and not options.tipo and not options.attivita:
-        raise GestionaleError("Indica almeno uno fra --commessa, --attivita e --tipo.")
+        flags = ["--commessa", "--attivita", "--tipo"]
+        shown = flags if terms.italian() else [terms.OPTIONS[flag] for flag in flags]
+        raise GestionaleError(t("Give at least one of: {list}.", list=", ".join(shown)))
     store = storage.load_sessions()
     found = []
     if options.commessa:
@@ -929,8 +1005,12 @@ def command_assegna(options) -> None:
     for text in options.sessione:
         matches = [session_id for session_id in store["sessioni"] if session_id.startswith(text)]
         if len(matches) != 1:
-            problem = "nessuna sessione" if not matches else f"{len(matches)} sessioni"
-            raise GestionaleError(f"«{text}» corrisponde a {problem}: copia il codice intero da `sessioni`.")
+            command = terms.command("sessioni")
+            if matches:
+                message = t("\"{text}\" matches {n} sessions: copy the whole code from {command}.", text=text, n=len(matches), command=command)
+            else:
+                message = t("\"{text}\" matches no session: copy the whole code from {command}.", text=text, command=command)
+            raise GestionaleError(message)
         found.append(matches[0])
 
     def action(entries):
@@ -944,7 +1024,7 @@ def command_assegna(options) -> None:
                 record["attivita"] = options.attivita
 
     change_entries(action)
-    print(f"Aggiornate {len(found)} sessioni.")
+    print(t("Updated {n} sessions.", n=len(found)))
 
 
 def existing_project(name: str) -> str:
@@ -953,7 +1033,7 @@ def existing_project(name: str) -> str:
     try:
         return workspace.resolve(name)
     except GestionaleError as error:
-        raise GestionaleError(f"{error} Per crearla: commessa \"{name}\"") from error
+        raise GestionaleError(f"{error} " + t("To create it: {command}.", command=terms.command("commessa NOME").replace("NOME", f'"{name}"').replace("NAME", f'"{name}"'))) from error
 
 
 def command_registra(options) -> None:
@@ -982,10 +1062,8 @@ def command_registra(options) -> None:
         return entry
 
     entry = change_entries(action)
-    print(
-        f"Voce {entry['id']}: {number(entry['ore'])} ore su {project}, "
-        f"{report.show_date(options.data)}, {entry['tipo']}."
-    )
+    values = {"date": report.show_date(options.data), "type": terms.show(entry["tipo"]), "job": project}
+    print(t("Entry {id}: {hours} hours on {job}, {date}, {type}.", id=entry["id"], hours=number(entry["ore"]), **values))
 
 
 def command_spesa(options) -> None:
@@ -1004,30 +1082,30 @@ def command_spesa(options) -> None:
         return entry
 
     entry = change_entries(action)
-    target = "da addebitare" if entry["addebita"] else "a carico tuo"
-    print(f"Spesa {entry['id']}: {number(entry['importo'])} su {project}, {target}.")
+    target = t("to charge") if entry["addebita"] else t("at your own cost")
+    print(t("Expense {id}: {amount} on {job}, {target}.", id=entry["id"], amount=number(entry["importo"]), job=project, target=target))
 
 
 def command_voci(options) -> None:
     entries = storage.load_entries()
     rows = []
     for entry in entries["ore"]:
-        rows.append([entry["id"], entry["data"], entry["progetto"], "ore", number(entry["ore"]), entry["nota"]])
+        rows.append([entry["id"], entry["data"], entry["progetto"], t("hours"), number(entry["ore"]), entry["nota"]])
     for entry in entries["spese"]:
-        rows.append([entry["id"], entry["data"], entry["progetto"], "spesa", number(entry["importo"]), entry["descrizione"]])
+        rows.append([entry["id"], entry["data"], entry["progetto"], t("expense"), number(entry["importo"]), entry["descrizione"]])
     for entry in entries["revisioni"]:
         day = hr.local_day(entry["dal"]).isoformat()
-        state = "chiusa" if entry.get("al") else "aperta"
-        rows.append([entry["id"], day, entry["progetto"], f"revisione {entry['numero']}", state, entry["nota"]])
+        state = t("finished") if entry.get("al") else t("still open")
+        rows.append([entry["id"], day, entry["progetto"], t("revision {n}", n=entry["numero"]), state, entry["nota"]])
     for entry in entries["fatture"]:
-        rows.append([entry["id"], entry["data"], entry["progetto"], "fattura", number(entry["importo"]), entry["numero"]])
+        rows.append([entry["id"], entry["data"], entry["progetto"], t("invoice"), number(entry["importo"]), entry["numero"]])
     if options.commessa:
         rows = [row for row in rows if options.commessa.lower() in row[2].lower()]
     if not rows:
-        print("Nessuna voce inserita a mano.")
+        print(t("No entries added by hand."))
         return
     rows.sort(key=lambda row: (row[1], row[0]))
-    print_table(["N.", "Data", "Commessa", "Voce", "Valore", "Nota"], rows, right=(0, 4))
+    print_table([t("No."), t("Date"), t("Job"), t("Item"), t("Value"), t("Note")], rows, right=(0, 4))
 
 
 def command_elimina(options) -> None:
@@ -1037,10 +1115,10 @@ def command_elimina(options) -> None:
                 if entry["id"] == options.voce:
                     entries[group].remove(entry)
                     return group, entry
-        raise GestionaleError(f"Non c'è nessuna voce numero {options.voce}: controlla con `voci`.")
+        raise GestionaleError(t("There is no entry number {n}: check with {command}.", n=options.voce, command=terms.command("voci")))
 
     group, entry = change_entries(action)
-    print(f"Eliminata la voce {entry['id']} ({group}, {entry['progetto']}).")
+    print(t("Entry {id} deleted ({job}).", id=entry["id"], job=entry["progetto"]))
 
 
 def command_revisione(options) -> None:
@@ -1054,19 +1132,19 @@ def command_revisione(options) -> None:
         opened = [item for item in existing if item.get("al") is None]
         if options.chiudi:
             if not opened:
-                raise GestionaleError(f"{project} non ha revisioni aperte.")
+                raise GestionaleError(t("{job} has no open revisions.", job=project))
             if options.data:
                 # La data di chiusura è l'ultimo giorno compreso.
                 closing = int(datetime.combine(options.data + timedelta(days=1), datetime.min.time()).timestamp() * 1000)
             else:
                 closing = now
             if closing <= opened[0]["dal"]:
-                raise GestionaleError("La chiusura viene prima dell'apertura.")
+                raise GestionaleError(t("The closing date comes before the opening one."))
             opened[0]["al"] = closing
             return opened[0], True
         if opened:
             if now <= opened[0]["dal"]:
-                raise GestionaleError("La nuova revisione inizia prima di quella già aperta.")
+                raise GestionaleError(t("The new revision starts before the one already open."))
             opened[0]["al"] = now
         entry = {
             "id": storage.next_id(entries),
@@ -1081,14 +1159,14 @@ def command_revisione(options) -> None:
 
     entry, closed = change_entries(action)
     if closed:
-        print(f"Chiusa la revisione {entry['numero']} di {project}.")
+        print(t("Revision {number} of {job} closed.", number=entry['numero'], job=project))
         return
     settings = storage.project_settings(storage.load_config(), project)
     included = settings["revisioni_incluse"]
-    print(f"Aperta la revisione {entry['numero']} di {project}: da ora le ore vanno lì, finché non la chiudi.")
+    print(t("Revision {number} of {job} opened: from now on the hours go there, until you close it.", number=entry['numero'], job=project))
     if settings["criterio"] != pricing.BY_HOURS:
         extra = entry["numero"] > (included or 0)
-        print("È oltre quelle comprese nel prezzo: si fattura a parte." if extra else f"È compresa nel prezzo ({included} incluse).")
+        print(t("It is beyond those included in the price: it is charged separately.") if extra else t("It is included in the price ({included} included).", included=included))
 
 
 def command_descrivi(options) -> None:
@@ -1103,7 +1181,7 @@ def command_descrivi(options) -> None:
             entries["descrizioni"].pop(key, None)
 
     change_entries(action)
-    print(f"{project}, {report.show_date(options.data)}: {options.testo or 'descrizione tolta'}")
+    print(f"{project}, {report.show_date(options.data)}: {options.testo or t('description removed')}")
 
 
 def command_fatturato(options) -> None:
@@ -1112,8 +1190,11 @@ def command_fatturato(options) -> None:
     settings = storage.project_settings(workspace.config, project)
     if options.fino_a is None and settings["criterio"] == pricing.BY_HOURS:
         raise GestionaleError(
-            "Indica con --fino-a l'ultimo giorno di lavoro compreso nella fattura: "
-            "da lì riparte il conto delle ore ancora da fatturare."
+            t(
+                "Give with {option} the last day of work covered by the invoice: "
+                "the count of the hours still to invoice starts again from there.",
+                option="--fino-a" if terms.italian() else "--until",
+            )
         )
 
     def action(entries):
@@ -1130,7 +1211,7 @@ def command_fatturato(options) -> None:
 
     entry = change_entries(action)
     covered = report.show_date(date.fromisoformat(entry["fino_a"]))
-    print(f"Fattura {entry['numero'] or entry['id']}: {number(entry['importo'])} su {project}, ore coperte fino al {covered}.")
+    print(t("Invoice {number}: {amount} on {job}, hours covered up to {covered}.", number=entry['numero'] or entry['id'], amount=number(entry['importo']), job=project, covered=covered))
 
 
 def command_prezzo(options) -> None:
@@ -1143,32 +1224,33 @@ def command_prezzo(options) -> None:
         return
 
     def line(label: str, value, mark: bool = False) -> None:
-        amount = report.euro(value, config) if value is not None else "da valutare"
+        amount = report.euro(value, config) if value is not None else t("to be priced")
         print(f"{'→ ' if mark else '  '}{label:<40}{amount:>16}")
 
     criterion = result["criterio"]
-    print(f"{project} – {result['cliente'] or 'cliente non indicato'}\n")
-    print("Compenso secondo ciascun criterio (la freccia indica quello scelto)")
-    line(f"Ore: {number(result['ore_fatturabili'])} × {report.euro(result['tariffa'], config)}", result["secondo_le_ore"], criterion == "ore")
-    line("Prodotto: valore delle consegne", result["secondo_il_prodotto"], criterion == "prodotto")
-    line("Entrambi: prodotto più ore extra", result["entrambi"], criterion == "entrambi")
+    print(f"{project} – {result['cliente'] or t('client not given')}\n")
+    print(t("Fee by each pricing basis (the arrow marks the chosen one)"))
+    worked = t("Hours: {n} × {rate}", n=number(result["ore_fatturabili"]), rate=report.euro(result["tariffa"], config))
+    line(worked, result["secondo_le_ore"], criterion == "ore")
+    line(t("Product: value of the deliverables"), result["secondo_il_prodotto"], criterion == "prodotto")
+    line(t("Both: product plus extra hours"), result["entrambi"], criterion == "entrambi")
     if result["prezzo_concordato"] is not None:
         print()
-        line("Prezzo concordato per le consegne", result["prezzo_concordato"])
-        line("Da chiedere in tutto, spese escluse", result["da_chiedere"])
+        line(t("Agreed price for the deliverables"), result["prezzo_concordato"])
+        line(t("To ask in all, expenses excluded"), result["da_chiedere"])
     if result["spese_da_addebitare"]:
-        line("Spese da aggiungere", result["spese_da_addebitare"])
+        line(t("Expenses to add"), result["spese_da_addebitare"])
     if result["valutazione"]["senza_prezzo"]:
-        print(f"\nConsegne senza prezzo: {', '.join(result['valutazione']['senza_prezzo'])}")
+        print(t("\nDeliverables without a price: {list}", list=', '.join(result['valutazione']['senza_prezzo'])))
     if result["secondo_il_prodotto"] is None:
-        print("\nPer il criterio del prodotto servono le consegne con un prezzo: `lavoro`, poi `prodotto` o `consegna`.")
+        print("\n" + t("Pricing by product needs deliverables with a price: {one}, then {two}.", one=terms.command("lavoro"), two=terms.command("consegna")))
     if result["mesi_di_rientro"] is not None:
         benefit = report.euro(result["beneficio_annuo"], config)
-        print(f"\nPer il cliente vale {benefit} l'anno: la spesa rientra in {number(result['mesi_di_rientro'], 1)} mesi.")
-    print("\nSolo per te")
-    line("Soglia interna: sotto non conviene", result["soglia_interna"])
+        print(t("\nIt is worth {benefit} a year to the client: the cost pays back in {months} months.", benefit=benefit, months=number(result['mesi_di_rientro'], 1)))
+    print(t("\nFor you only"))
+    line(t("Internal threshold: not worth it below"), result["soglia_interna"])
     if result["resa_oraria"] is not None and criterion != pricing.BY_HOURS:
-        line("Resa per ora lavorata", result["resa_oraria"])
+        line(t("Yield per hour worked"), result["resa_oraria"])
 
 
 def _document(workspace: Workspace, project: str, result: dict, kind: str, options, settings: dict, extras: dict) -> tuple:
@@ -1176,20 +1258,23 @@ def _document(workspace: Workspace, project: str, result: dict, kind: str, optio
     folder = Path(options.uscita).expanduser() if options.uscita else storage.data_dir() / "documenti"
     folder.mkdir(parents=True, exist_ok=True)
     slug = re.sub(r"[^\w.-]+", "_", project).strip("_")
-    stem = f"{kind}_{slug}_{date.today().isoformat()}"
+    stem = f"{report.file_prefix(kind)}_{slug}_{date.today().isoformat()}"
     html_path = folder / f"{stem}.html"
     advice = pricing.advice(workspace.days, workspace.entries, config, project)
-    page = report.build_html(result, advice, workspace.store, workspace.entries, config, kind, extras)
+    language = _language_code(options.lingua) if getattr(options, "lingua", None) else settings["lingua"]
+    with i18n.using(language):
+        page = report.build_html(result, advice, workspace.store, workspace.entries, config, kind, extras)
     html_path.write_text(page, encoding="utf-8")
     csv_path = None
     if kind != report.OFFER:
         csv_path = folder / f"{stem}.csv"
-        report.write_csv(csv_path, result, workspace.store, workspace.entries, config, kind == report.INTERNAL)
-    print(f"Documento: {html_path}")
+        with i18n.using(language):
+            report.write_csv(csv_path, result, workspace.store, workspace.entries, config, kind == report.INTERNAL)
+    print(t("Document: {path}", path=html_path))
     if csv_path:
-        print(f"Tabella:   {csv_path}")
+        print(t("Table:    {path}", path=csv_path))
     if not settings["logo"] and not settings["studio"]:
-        print("Senza intestazione: aggiungila con `imposta studio` e `imposta logo`.")
+        print(t("No letterhead: add it with {one} and {two}.", one=terms.command("imposta studio"), two=terms.command("imposta logo")))
     return html_path, csv_path
 
 
@@ -1204,16 +1289,16 @@ def command_offerta(options) -> None:
     )
     if settings["criterio"] == pricing.BY_HOURS:
         if not settings["ore_previste"] or not settings["tariffa"]:
-            raise GestionaleError("Per un'offerta a ore servono la tariffa e le ore previste: `commessa NOME --ore-previste N`.")
+            raise GestionaleError(t("A quote by hours needs the rate and the planned hours: {command}.", command=terms.command("commessa NOME --ore-previste N")))
         result["ore_fatturabili"] = settings["ore_previste"]
         result["compenso"] = pricing.money(settings["ore_previste"] * settings["tariffa"])
     else:
         result["compenso"] = result["prezzo_prodotto"]
         if not result["compenso"]:
-            raise GestionaleError("Manca il prezzo: dai un valore alle consegne oppure `commessa NOME --prezzo N`.")
+            raise GestionaleError(t("The price is missing: give the deliverables a value or use {command}.", command=terms.command("commessa NOME --prezzo N")))
     result["totale"] = result["compenso"]
     _document(workspace, project, result, report.OFFER, options, settings, {"con_prezzi": options.con_prezzi, "validita": options.validita})
-    print(f"Compenso offerto: {report.euro(result['compenso'], workspace.config)}")
+    print(t("Fee quoted: {fee}", fee=report.euro(result['compenso'], workspace.config)))
 
 
 def command_rendiconto(options) -> None:
@@ -1232,20 +1317,20 @@ def command_rendiconto(options) -> None:
         result = pricing.to_invoice(workspace.days, workspace.entries, config, project, end)
     card = product.load(workspace.entries, project)
     if not result["giornate"] and not result["spese"] and not card["consegne"]:
-        raise GestionaleError(f"{project} non ha ore, spese o consegne nel periodo scelto.")
+        raise GestionaleError(t("{job} has no hours, expenses or deliverables in the chosen period.", job=project))
     if not options.interno:
         if by_hours and not settings["tariffa"]:
-            raise GestionaleError("Manca la tariffa oraria: impostala con `imposta tariffa 50`.")
+            raise GestionaleError(t("The hourly rate is missing: set it with {command}.", command=terms.command("imposta tariffa 50")))
         if not by_hours and not result["prezzo_prodotto"]:
-            raise GestionaleError("Manca il prezzo: dai un valore alle consegne oppure `commessa NOME --prezzo N`.")
+            raise GestionaleError(t("The price is missing: give the deliverables a value or use {command}.", command=terms.command("commessa NOME --prezzo N")))
     kind = report.INTERNAL if options.interno else report.REPORT
     extras = {"con_ore": options.con_ore, "con_prezzi": options.con_prezzi}
     _document(workspace, project, result, kind, options, settings, extras)
-    print(f"Totale prima delle imposte: {report.euro(result.get('da_fatturare', result['totale']), config)}")
+    print(t("Total before tax: {total}", total=report.euro(result.get('da_fatturare', result['totale']), config)))
     if options.interno:
         return
     if not card["consegne"]:
-        print("\nManca la scheda del lavoro: con `lavoro` e `prodotto` il documento spiega anche cosa hai consegnato.")
+        print("\n" + t("The product card is missing: with {one} and {two} the document also explains what you delivered.", one=terms.command("lavoro"), two=terms.command("prodotto")))
     if not by_hours and not options.con_ore:
         return
     missing = []
@@ -1259,11 +1344,11 @@ def command_rendiconto(options) -> None:
         elif not item.notes:
             missing.append(report.show_date(item.day))
     if automatic:
-        print("\nDescrizioni scritte dall'analisi, da rileggere prima dell'invio:")
+        print(t("\nDescriptions written by the analysis, to re-read before sending:"))
         print("\n".join(dict.fromkeys(automatic)))
     if missing:
         days = ", ".join(dict.fromkeys(missing))
-        print(f"\nGiornate senza descrizione (nel documento: «Attività di commessa»): {days}")
+        print("\n" + t("Days without a description: {list}", list=days))
 
 
 def command_fattura(options) -> None:
@@ -1282,11 +1367,11 @@ def command_fattura(options) -> None:
     if options.json:
         print_json({label: value for label, value in lines})
         return
-    print(f"{project} – prospetto indicativo\n")
+    print(t("{job} – indicative breakdown\n", job=project))
     for label, value in lines:
         print(f"{label:<44}{report.euro(value, config):>16}")
     if config["regime"] == "nessuno":
-        print("\nPer IVA, cassa e ritenuta imposta `regime` e `cassa`.")
+        print("\n" + t("For taxes: {command}.", command=terms.command("imposta regime")))
 
 
 def command_importa(options) -> None:
@@ -1303,9 +1388,9 @@ def command_importa(options) -> None:
             session.id, workspace.store["sessioni"][session.id], workspace.config, workspace.entries["sessioni"]
         )
         unassigned += owner == UNASSIGNED
-    print(f"Importate {len(sessions)} conversazioni, {unassigned} senza commessa.")
+    print(t("Imported {n} conversations, {unassigned} without a job.", n=len(sessions), unassigned=unassigned))
     if unassigned:
-        print("Per collegarle: `commessa NOME --parola PAROLA` oppure `assegna SESSIONE --commessa NOME`.")
+        print(t("To link them: {one} or {two}.", one=terms.command("commessa NOME --parola PAROLA"), two=terms.command("assegna SESSIONE --commessa NOME")))
 
 
 def command_evento(options) -> None:
@@ -1337,216 +1422,253 @@ def command_evento(options) -> None:
         with target.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(record, ensure_ascii=False) + "\n")
     except Exception as error:
-        print(f"gestionale: evento non registrato ({error})", file=sys.stderr)
+        print(t("gestionale: event not recorded ({error})", error=error), file=sys.stderr)
 
 
 # --- Riga di comando --------------------------------------------------------
 
 
+class Parser(argparse.ArgumentParser):
+    """Ogni opzione si può scrivere anche in inglese, e i valori a scelta in qualunque lingua."""
+
+    def add_argument(self, *flags, **options):
+        extra = [terms.OPTIONS[flag] for flag in flags if flag in terms.OPTIONS]
+        if extra:
+            options.setdefault("dest", flags[0].lstrip("-").replace("-", "_"))
+            flags = (*flags, *extra) if terms.italian() else (*extra, *flags)
+        codes = options.get("choices")
+        if codes and all(isinstance(code, str) for code in codes):
+            options["type"] = _one_of(tuple(codes))
+            options.setdefault("metavar", "{" + ",".join(terms.show(code) for code in codes) + "}")
+            del options["choices"]
+        return super().add_argument(*flags, **options)
+
+
+def _one_of(codes: tuple):
+    def convert(text: str) -> str:
+        code = terms.canonical(text, codes)
+        if not code:
+            choices = ", ".join(terms.show(code) for code in codes)
+            raise argparse.ArgumentTypeError(t("\"{text}\" is not one of: {list}", text=text, list=choices))
+        return code
+
+    return convert
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="gestionale", description="Lavoro, valore e tempo di ogni commessa.")
+    parser = Parser(prog="gestionale", description=t("Work, value and time of every job."))
     parser.add_argument("--version", action="version", version=f"gestionale {__version__}")
-    commands = parser.add_subparsers(dest="comando", required=True, metavar="comando")
+    commands = parser.add_subparsers(dest="comando", required=True, metavar=t("command"))
 
     def add(name: str, function, text: str):
-        sub = commands.add_parser(name, help=text, description=text)
-        sub.set_defaults(function=function)
+        english = terms.COMMANDS[name]
+        shown, other = (name, english) if terms.italian() else (english, name)
+        sub = commands.add_parser(shown, aliases=[other], help=text, description=text)
+        # Il nome interno serve a sapere quale comando è stato lanciato, in qualunque lingua.
+        sub.set_defaults(function=function, comando=name)
         return sub
 
     def with_period(sub) -> None:
         sub.add_argument("--dal", type=parse_day)
         sub.add_argument("--al", type=parse_day)
-        sub.add_argument("--mese", nargs="?", const="corrente", help="2026-12, o senza valore per il mese in corso")
+        sub.add_argument("--mese", nargs="?", const="corrente", help=t("2026-12, or no value for the current month"))
         sub.add_argument("--settimana", action="store_true")
         sub.add_argument("--oggi", action="store_true")
         with_frozen(sub)
 
     def with_frozen(sub) -> None:
-        sub.add_argument("--fermo", action="store_true", help="usa il registro così com'è, senza rileggere gli strumenti")
+        sub.add_argument("--fermo", action="store_true", help=t("use the register as it is, without reading the tools again"))
 
-    sub = add("aggiorna", command_aggiorna, "Legge le sessioni nuove di tutti gli strumenti")
+    sub = add("aggiorna", command_aggiorna, t("Read the new sessions of every tool"))
     sub.add_argument("--silenzioso", action="store_true")
 
-    add("automatico", command_automatico, "Per gli hook: saluta e avvia il lavoro in sottofondo")
-    add("lavora", command_lavora, "Un giro completo in sottofondo: raccolta, cruscotto, analisi")
+    add("automatico", command_automatico, t("For hooks: greet and start the background work"))
+    add("lavora", command_lavora, t("A full background round: collection, dashboard, analysis"))
 
-    sub = add("attiva", command_attiva, "Aggiornamento periodico a cura del sistema, con qualunque strumento")
-    sub.add_argument("--ogni", type=int, default=1, choices=range(1, 24), metavar="ORE")
+    sub = add("attiva", command_attiva, t("Periodic update run by the system, with any tool"))
+    sub.add_argument("--ogni", type=int, default=1, choices=range(1, 24), metavar="N")
     sub.add_argument("--togli", action="store_true")
 
-    add("stato", command_stato, "Dove sono i dati, ultima raccolta, impostazioni")
+    add("stato", command_stato, t("Where the data are, latest collection, settings"))
 
-    sub = add("imposta", command_imposta, "Cambia un'impostazione generale")
+    sub = add("imposta", command_imposta, t("Change a general setting"))
     sub.add_argument("chiave")
     sub.add_argument("valore")
 
-    sub = add("commessa", command_commessa, "Crea o modifica una commessa")
+    sub = add("lingua", command_lingua, t("Show, choose or add a language"))
+    sub.add_argument("codice", nargs="?")
+    sub.add_argument("--modello", metavar="FILE", help=t("write the texts to translate into a file"))
+    sub.add_argument("--carica", metavar="FILE", help=t("load the translated texts"))
+
+    sub = add("commessa", command_commessa, t("Create or change a job"))
     sub.add_argument("nome")
     sub.add_argument("--cliente")
     sub.add_argument("--stato", choices=STATES)
     sub.add_argument("--scadenza", type=parse_day)
-    sub.add_argument("--criterio", choices=pricing.CRITERIA, help="da cosa nasce il prezzo")
-    sub.add_argument("--prezzo", type=parse_number, help="prezzo concordato per le consegne")
-    sub.add_argument("--senza-prezzo", action="store_true", help="torna al valore delle consegne")
+    sub.add_argument("--criterio", choices=pricing.CRITERIA, help=t("what the price comes from"))
+    sub.add_argument("--prezzo", type=parse_number, help=t("agreed price for the deliverables"))
+    sub.add_argument("--senza-prezzo", action="store_true", help=t("go back to the value of the deliverables"))
     sub.add_argument("--tariffa", type=parse_number)
-    sub.add_argument("--ore-previste", type=parse_number, help="ore che prevedi di dedicarci")
+    sub.add_argument("--ore-previste", type=parse_number, help=t("hours you plan to spend on it"))
     sub.add_argument("--revisioni-incluse", type=int)
-    sub.add_argument("--interna", help="sì o no: una commessa interna non si fattura")
-    sub.add_argument("--ritenuta", help="sì o no: il cliente trattiene la ritenuta d'acconto")
-    sub.add_argument("--cartella", action="append", help="si può ripetere")
-    sub.add_argument("--parola", action="append", help="parola nel titolo della chat; si può ripetere")
-    sub.add_argument("--studio", help="intestazione diversa da quella generale")
-    sub.add_argument("--recapiti", help="righe separate da |")
-    sub.add_argument("--logo", help="file del logo, oppure no")
+    sub.add_argument("--interna", help=t("yes or no: an internal job is not invoiced"))
+    sub.add_argument("--ritenuta", help=t("yes or no: the client withholds tax (Italy)"))
+    sub.add_argument("--cartella", action="append", help=t("can be repeated"))
+    sub.add_argument("--parola", action="append", help=t("word in the title of the chat; can be repeated"))
+    sub.add_argument("--studio", help=t("letterhead different from the general one"))
+    sub.add_argument("--recapiti", help=t("lines separated by |"))
+    sub.add_argument("--logo", help=t("logo file, or no"))
+    sub.add_argument("--lingua", help=t("language of the documents for this client"))
     sub.add_argument("--elimina", action="store_true")
 
-    sub = add("lavoro", command_lavoro, "Cosa è stato prodotto: cartelle, versioni, documenti, richieste")
+    sub = add("lavoro", command_lavoro, t("What was produced: folders, versions, documents, requests"))
     sub.add_argument("commessa")
-    sub.add_argument("--richieste", action="store_true", help="anche le richieste fatte all'IA")
+    sub.add_argument("--richieste", action="store_true", help=t("also the requests made to the AI"))
     sub.add_argument("--json", action="store_true")
     with_period(sub)
 
-    sub = add("prodotto", command_prodotto, "Mostra o imposta la scheda del prodotto")
+    sub = add("prodotto", command_prodotto, t("Show or set the product card"))
     sub.add_argument("commessa")
-    sub.add_argument("--da", help="file JSON con la scheda completa")
+    sub.add_argument("--da", help=t("JSON file with the whole card"))
     sub.add_argument("--json", action="store_true")
 
-    sub = add("consegna", command_consegna, "Aggiunge, aggiorna o toglie una consegna")
+    sub = add("consegna", command_consegna, t("Add, update or remove a deliverable"))
     sub.add_argument("commessa")
     sub.add_argument("nome")
     sub.add_argument("--dettaglio")
     sub.add_argument("--quantita", type=parse_number)
-    sub.add_argument("--um", help="unità di misura: a corpo, n., m², tavole, pagine…")
-    sub.add_argument("--prezzo", type=parse_number, help="prezzo unitario")
-    sub.add_argument("--ore-riferimento", type=parse_number, help="ore che un lavoro così richiede di norma")
-    sub.add_argument("--motivo", help="perché vale questo prezzo: resta nella scheda interna")
+    sub.add_argument("--um", help=t("unit: lump sum, no., m², drawings, pages…"))
+    sub.add_argument("--prezzo", type=parse_number, help=t("unit price"))
+    sub.add_argument("--ore-riferimento", type=parse_number, help=t("hours a job like this normally takes"))
+    sub.add_argument("--motivo", help=t("why it is worth this price: stays in the internal sheet"))
     sub.add_argument("--stato", choices=product.STATES)
-    sub.add_argument("--data", type=parse_day, help="giorno della consegna")
+    sub.add_argument("--data", type=parse_day, help=t("day of delivery"))
     sub.add_argument("--togli", action="store_true")
 
-    sub = add("attivita", command_attivita, "Quanto su ciascuna attività di una commessa")
+    sub = add("attivita", command_attivita, t("How much on each activity of a job"))
     sub.add_argument("commessa", nargs="?")
     sub.add_argument("--json", action="store_true")
-    sub.add_argument("--rinomina", nargs=2, metavar=("DA", "A"), help="se il nome esiste già le unisce")
-    sub.add_argument("--sposta", nargs=2, metavar=("ATTIVITA", "COMMESSA"), help="la porta su un'altra commessa")
+    sub.add_argument("--rinomina", nargs=2, metavar=("OLD", "NEW"), help=t("if the name already exists they are merged"))
+    sub.add_argument("--sposta", nargs=2, metavar=("ACTIVITY", "JOB"), help=t("move it to another job"))
     with_period(sub)
 
-    sub = add("analisi", command_analisi, "Capisce ora le richieste non ancora attribuite")
-    sub.add_argument("--domanda", action="store_true", help="stampa il materiale, perché lo legga l'IA in uso")
-    sub.add_argument("--risposta", metavar="FILE", help="registra la risposta alla domanda")
+    sub = add("analisi", command_analisi, t("Understand now the requests not yet assigned"))
+    sub.add_argument("--domanda", action="store_true", help=t("print the material, for the AI in use to read"))
+    sub.add_argument("--risposta", metavar="FILE", help=t("save the answer to the question"))
     with_frozen(sub)
 
-    sub = add("proposte", command_proposte, "Cosa aspetta una conferma")
+    sub = add("proposte", command_proposte, t("What is waiting for confirmation"))
     sub.add_argument("--json", action="store_true")
 
-    sub = add("conferma", command_conferma, "Accetta una o più proposte")
-    sub.add_argument("numeri", nargs="+", help="numeri delle proposte, oppure tutte")
+    sub = add("conferma", command_conferma, t("Accept one or more proposals"))
+    sub.add_argument("numeri", nargs="+", help=t("numbers of the proposals, or all"))
 
-    sub = add("scarta", command_scarta, "Rifiuta una o più proposte")
-    sub.add_argument("numeri", nargs="+", help="numeri delle proposte, oppure tutte")
+    sub = add("scarta", command_scarta, t("Reject one or more proposals"))
+    sub.add_argument("numeri", nargs="+", help=t("numbers of the proposals, or all"))
 
-    sub = add("listino", command_listino, "Prezzi già applicati alle consegne")
+    sub = add("listino", command_listino, t("Prices already used for deliverables"))
     sub.add_argument("--cerca")
 
-    sub = add("cruscotto", command_cruscotto, "Pagina con tutte le commesse, giorno per giorno")
-    sub.add_argument("--apri", action="store_true", help="la apre nel browser")
-    sub.add_argument("--uscita", help="file o cartella in cui salvarne una copia")
+    sub = add("cruscotto", command_cruscotto, t("Page with every job, day by day"))
+    sub.add_argument("--apri", action="store_true", help=t("open it in the browser"))
+    sub.add_argument("--uscita", help=t("file or folder to save a copy in"))
     with_frozen(sub)
 
-    sub = add("riepilogo", command_riepilogo, "Ore, spese e importi per commessa")
+    sub = add("riepilogo", command_riepilogo, t("Hours, expenses and amounts by job"))
     sub.add_argument("--commessa")
     sub.add_argument("--json", action="store_true")
     with_period(sub)
 
-    sub = add("giornate", command_giornate, "Ore giorno per giorno")
+    sub = add("giornate", command_giornate, t("Hours day by day"))
     sub.add_argument("--commessa")
     with_period(sub)
 
-    sub = add("sessioni", command_sessioni, "Elenco delle sessioni raccolte")
+    sub = add("sessioni", command_sessioni, t("List of the collected sessions"))
     sub.add_argument("--commessa")
     sub.add_argument("--senza-commessa", action="store_true")
     with_period(sub)
 
-    sub = add("assegna", command_assegna, "Sposta sessioni su una commessa o ne cambia il tipo")
+    sub = add("assegna", command_assegna, t("Move sessions to a job or change their type"))
     sub.add_argument("sessione", nargs="+")
     sub.add_argument("--commessa")
     sub.add_argument("--attivita")
     sub.add_argument("--tipo", choices=hr.KINDS)
 
-    sub = add("registra", command_registra, "Aggiunge ore svolte senza IA")
+    sub = add("registra", command_registra, t("Add hours worked without AI"))
     sub.add_argument("commessa")
-    sub.add_argument("ore", type=parse_hours, help="1,5 oppure 1:30 oppure 45m")
+    sub.add_argument("ore", type=parse_hours, help=t("1.5 or 1:30 or 45m"))
     sub.add_argument("--data", type=parse_day, default=date.today())
     sub.add_argument("--attivita")
     sub.add_argument("--nota")
     sub.add_argument("--tipo", choices=hr.KINDS)
 
-    sub = add("spesa", command_spesa, "Aggiunge una spesa")
+    sub = add("spesa", command_spesa, t("Add an expense"))
     sub.add_argument("commessa")
     sub.add_argument("importo", type=parse_number)
     sub.add_argument("descrizione")
     sub.add_argument("--data", type=parse_day, default=date.today())
     sub.add_argument("--non-addebitare", action="store_true")
 
-    sub = add("voci", command_voci, "Voci inserite a mano: ore, spese, revisioni, fatture")
+    sub = add("voci", command_voci, t("Entries added by hand: hours, expenses, revisions, invoices"))
     sub.add_argument("--commessa")
 
-    sub = add("elimina", command_elimina, "Elimina una voce inserita a mano")
+    sub = add("elimina", command_elimina, t("Delete an entry added by hand"))
     sub.add_argument("voce", type=int)
 
-    sub = add("revisione", command_revisione, "Apre o chiude un giro di revisione chiesto dal cliente")
+    sub = add("revisione", command_revisione, t("Open or close a revision round asked by the client"))
     sub.add_argument("commessa")
     sub.add_argument("--nota")
     sub.add_argument("--data", type=parse_day)
     sub.add_argument("--chiudi", action="store_true")
 
-    sub = add("descrivi", command_descrivi, "Testo di una giornata nel rendiconto")
+    sub = add("descrivi", command_descrivi, t("Text of a day in the statement"))
     sub.add_argument("commessa")
     sub.add_argument("data", type=parse_day)
     sub.add_argument("testo", nargs="?", default="")
 
-    sub = add("prezzo", command_prezzo, "Quanto chiedere, secondo ciascun criterio")
+    sub = add("prezzo", command_prezzo, t("How much to ask, by each pricing basis"))
     sub.add_argument("commessa")
     sub.add_argument("--json", action="store_true")
     with_frozen(sub)
 
     def with_document(sub) -> None:
-        sub.add_argument("--con-prezzi", action="store_true", help="mostra l'importo di ogni consegna")
-        sub.add_argument("--uscita", help="cartella in cui salvare")
+        sub.add_argument("--con-prezzi", action="store_true", help=t("show the amount of every deliverable"))
+        sub.add_argument("--lingua", help=t("language of this document"))
+        sub.add_argument("--uscita", help=t("folder to save in"))
 
-    sub = add("offerta", command_offerta, "Offerta per il cliente, prima del lavoro")
+    sub = add("offerta", command_offerta, t("Quote for the client, before the work"))
     sub.add_argument("commessa")
-    sub.add_argument("--validita", type=int, default=30, help="giorni")
+    sub.add_argument("--validita", type=int, default=30, help=t("days"))
     with_document(sub)
     with_frozen(sub)
 
-    sub = add("rendiconto", command_rendiconto, "Documento per il cliente a lavoro svolto, o scheda interna")
+    sub = add("rendiconto", command_rendiconto, t("Document for the client once the work is done, or internal sheet"))
     sub.add_argument("commessa")
     sub.add_argument("--interno", action="store_true")
-    sub.add_argument("--con-ore", action="store_true", help="mostra le giornate anche con il criterio del prodotto")
-    sub.add_argument("--tutto", action="store_true", help="anche le ore già fatturate")
+    sub.add_argument("--con-ore", action="store_true", help=t("show the days also when pricing by product"))
+    sub.add_argument("--tutto", action="store_true", help=t("also the hours already invoiced"))
     with_document(sub)
     with_period(sub)
 
-    sub = add("fattura", command_fattura, "Prospetto con cassa, IVA e ritenuta")
+    sub = add("fattura", command_fattura, t("Breakdown with taxes"))
     sub.add_argument("commessa")
-    sub.add_argument("--importo", type=parse_number, help="compenso deciso da te, al posto di quello calcolato")
+    sub.add_argument("--importo", type=parse_number, help=t("fee decided by you, instead of the computed one"))
     sub.add_argument("--spese", type=parse_number, default=0.0)
     sub.add_argument("--al", type=parse_day)
     sub.add_argument("--json", action="store_true")
     with_frozen(sub)
 
-    sub = add("fatturato", command_fatturato, "Segna una fattura emessa")
+    sub = add("fatturato", command_fatturato, t("Record an invoice you issued"))
     sub.add_argument("commessa")
-    sub.add_argument("importo", type=parse_number, help="compenso e spese, senza cassa e IVA")
+    sub.add_argument("importo", type=parse_number, help=t("fee and expenses, before taxes"))
     sub.add_argument("--numero")
     sub.add_argument("--data", type=parse_day, default=date.today())
-    sub.add_argument("--fino-a", type=parse_day, help="ultimo giorno coperto")
+    sub.add_argument("--fino-a", type=parse_day, help=t("last day covered"))
 
-    sub = add("importa", command_importa, "Importa le chat esportate da claude.ai o ChatGPT")
+    sub = add("importa", command_importa, t("Import the chats exported from claude.ai or ChatGPT"))
     sub.add_argument("file")
 
-    sub = add("evento", command_evento, "Per gli hook di altri strumenti")
+    sub = add("evento", command_evento, t("For the hooks of other tools"))
     sub.add_argument("tipo", choices=("utente", "ia"))
     sub.add_argument("--strumento", required=True)
     sub.add_argument("--sessione")
@@ -1558,11 +1680,13 @@ def main(arguments: list | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
+    with contextlib.suppress(GestionaleError):
+        set_language(storage.load_config())
     options = build_parser().parse_args(arguments)
     try:
         options.function(options)
     except GestionaleError as error:
-        print(f"Errore: {error}", file=sys.stderr)
+        print(t("Error: {error}", error=error), file=sys.stderr)
         return 1
     except BrokenPipeError:
         # Chi leggeva l'uscita ne voleva solo l'inizio, per esempio con `head`.
