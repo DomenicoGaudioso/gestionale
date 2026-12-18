@@ -45,7 +45,7 @@ SETTINGS = {
     "abbonamenti_mensili": "monthly_subscriptions", "addebita_ia": "charge_ai", "regime": "tax_scheme",
     "nome_imposta": "tax_name", "cassa": "pension_fund", "aliquota_cassa": "fund_rate", "aliquota_iva": "tax_rate",
     "aliquota_ritenuta": "withholding_rate", "ritenuta": "withholding", "nota_ia": "ai_note", "analisi": "analysis",
-    "analisi_con": "analysis_with", "saluto": "greeting",
+    "analisi_con": "analysis_with", "modello_analisi": "analysis_model", "token_al_mese": "monthly_tokens", "saluto": "greeting",
     # Solo della commessa.
     "cliente": "client", "stato": "status", "scadenza": "deadline", "prezzo": "price",
     "ore_previste": "planned_hours", "revisioni_incluse": "included_revisions", "interno": "internal",

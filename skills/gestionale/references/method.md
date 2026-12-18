@@ -9,23 +9,26 @@ The **job** comes from the folder where the work happens, or from folders and wo
 The **activity** is decided for every single request. The first available indication wins:
 
 1. what the user decided;
-2. what the automatic analysis understood by reading the request;
-3. the clues: branch name, ticket number, folder or files changed;
+2. the name already given to that piece of work, recognised from the folder or files changed;
+3. the clues as they are: branch name, ticket number, folder or files;
 4. with none of these, the activity of the nearest request in the same session, then the title of the session, then "Miscellaneous".
 
 The hours of the activities always add up to the hours of the job.
 
-## What the analysis can do
+## When AI is used, and what it costs
 
-It receives the first 160 characters of each request, the names of the files touched and the names of the known activities. It answers with a text that the program checks: it has no tools and cannot touch files.
+Hours, jobs and activities are recognised without AI. The model is asked only two things:
 
-| It decides | It only proposes |
+| What | When |
 |---|---|
-| activity of each request | client |
-| description of activities and days | deadline, expense |
-| status `in progress` or `ready` | revision asked by the client, delivery |
+| a clear name for a new piece of work ("src.py" becomes "Structural checks") | only once: from then on the program recognises it |
+| client, deadline, revision, expense or delivery stated in a request | only for requests with words such as "client", "deadline", "spent", at most 12 per round |
 
-What the user wrote or confirmed is never changed. It starts by itself when there are at least 5 new requests, or one older than a day, and never more often than every 3 hours. It reads at most 180 requests per round, starting from the latest: the past is completed in the following rounds.
+If there is nothing new, no call is made. Otherwise there is **at most one round a day**, with a light model, without tools and without the instructions the program would normally add. It reads the work of the last month; for the rest there is `analysis --all`.
+
+`status` shows the tokens used in the month, as declared by the program. Once `monthly_tokens` is reached the automatic analysis stops until the next month, and hours are still counted.
+
+The model only proposes: client, deadlines, expenses, revisions and deliveries must be confirmed. What the user wrote is never changed. Documents for the client show only names given by you or by the analysis, never file names.
 
 ## Value of the product
 

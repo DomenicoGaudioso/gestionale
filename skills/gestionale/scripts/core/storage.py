@@ -39,6 +39,9 @@ DEFAULT_CONFIG = {
     "nota_ia": False,
     "analisi": True,
     "analisi_con": "",
+    # Vuoto: il più leggero di ciascun programma.
+    "modello_analisi": "",
+    "token_al_mese": 50_000,
     "saluto": True,
     "progetti": {},
 }
@@ -77,6 +80,8 @@ DEFAULT_ENTRIES = {
     "prodotti": {},
     # Attività riconosciuta per singola richiesta: {sessione: {inizio: {"a": nome, "c": commessa, "o": origine}}}
     "attribuzioni": {},
+    # Nome dato una volta sola a ogni pezzo di lavoro: {commessa: {indizio: {"a": nome, "c": commessa, "i": interno}}}
+    "nomi": {},
     # Attività rinominate, unite o spostate: {commessa: {nome: {"a": nuovo nome, "c": nuova commessa}}}
     "alias": {},
     "proposte": [],

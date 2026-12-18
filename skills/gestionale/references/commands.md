@@ -18,7 +18,7 @@ Period, where shown: `--today`, `--week`, `--month`, `--month 2026-11`, `--from 
 | `proposals [--json]` | what is waiting for confirmation, with its number |
 | `confirm NUMBER...` or `confirm all` | accept: client, deadline, revision, expense or delivery are recorded |
 | `discard NUMBER...` or `discard all` | reject; the same proposal does not come back |
-| `analysis` | understand waiting requests now, without waiting for the next round |
+| `analysis [--all]` | name new work now; with `--all` also work older than a month |
 | `analysis --question` | print instructions and material, so that the AI in use can answer |
 | `analysis --answer FILE` | record the JSON answer to the question |
 
@@ -84,7 +84,7 @@ With the `hours` basis the statement starts the day after the last invoice and a
 | `days [--job J] [period]` | hours day by day, with the activity |
 | `sessions [--job J] [--no-job] [period]` | collected sessions, with their code |
 | `entries [--job J]` | hours, expenses, revisions and invoices added by hand, with their number |
-| `status` | data folder, latest collection, settings, requests to understand, latest problem |
+| `status` | data folder, latest collection, settings, things to understand, tokens used this month, latest problem |
 
 ## Recording
 
@@ -97,6 +97,7 @@ With the `hours` basis the statement starts the day after the last invoice and a
 | `revision J [--note T] [--date D]` | open a revision round |
 | `revision J --close [--date D]` | close it; the date is the last day included |
 | `describe J DATE "TEXT"` | text of a day; without text it is removed |
+| `describe J --file FILE` | several days at once, from JSON `{"2026-12-01": "text"}` |
 | `delete NUMBER` | remove an entry added by hand |
 | `import FILE` | chats exported from claude.ai or ChatGPT (`conversations.json` or `.zip`) |
 | `enable [--every HOURS]` / `enable --remove` | periodic collection and dashboard run by the system, even with the tools closed |
@@ -164,5 +165,7 @@ Types: `work`, `revision`, `extra` (outside the deliverables), `fix` and `not bi
 | `withholding`, `withholding_rate` | yes, 20% | Italy, with the `ordinary` scheme |
 | `ai_note` | no | line about the use of AI in quotes and statements |
 | `analysis` | yes | `no` to turn off the automatic analysis |
+| `monthly_tokens` | 50000 | monthly limit of the automatic analysis: beyond it, it stops; 0 for no limit |
+| `analysis_model` | | name of a model, if you do not want the light one chosen automatically |
 | `analysis_with` | | `claude`, `codex` or `gemini` to always use the same one; `same` for the tool that received the request |
 | `greeting` | yes | summary once a day when the tool opens |

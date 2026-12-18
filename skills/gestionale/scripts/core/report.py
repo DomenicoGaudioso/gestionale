@@ -10,6 +10,7 @@ from pathlib import Path
 
 from . import branding, product
 from . import hours as hr
+from .attribution import presentable
 from .i18n import csv_style, locale_tag, number, quantity, show_date, t
 from .i18n import money as money_text
 from .names import show
@@ -113,20 +114,21 @@ def day_description(project: str, day: date, items: list, store: dict, entries: 
         return entries["descrizioni"][key]
     written = entries["descrizioni_auto"].get(key)
     notes = [note for item in items for note in item.notes]
-    # L'analisi vede solo le sessioni: le note delle ore inserite a mano vanno aggiunte.
     parts = [written, *notes]
-    if internal and not written:
+    if not written:
         activities = {}
         for item in items:
             for name, (amount, _prompts) in item.activities.items():
                 activities[name] = activities.get(name, 0.0) + amount
-        ordered = [name for name, _ms in sorted(activities.items(), key=lambda entry: -entry[1]) if name != hr.GENERIC]
+        # Al cliente solo nomi scelti, mai quelli ricavati dai file.
+        allowed = set(activities) if internal else presentable(project, entries)
+        ordered = [name for name, _ms in sorted(activities.items(), key=lambda entry: -entry[1]) if name in allowed and name != hr.GENERIC]
         parts += [show(name) for name in ordered if not any(name.lower() in note.lower() for note in notes)]
-        if not any(parts):
-            for item in items:
-                for session_id in sorted(item.sessions):
-                    session = store["sessioni"].get(session_id, {})
-                    parts.append(session.get("titolo") or session.get("prima_richiesta") or "")
+    if internal and not any(parts):
+        for item in items:
+            for session_id in sorted(item.sessions):
+                session = store["sessioni"].get(session_id, {})
+                parts.append(session.get("titolo") or session.get("prima_richiesta") or "")
     unique = list(OrderedDict.fromkeys(part for part in parts if part))
     return "; ".join(unique) or t("Work on the job")
 

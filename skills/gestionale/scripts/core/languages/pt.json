@@ -77,7 +77,7 @@
  "Fee by product plus extra hours": "Honorários por produto mais horas extra",
  "fix": "correção",
  "flat-rate": "forfetário (Itália)",
- "Gestionale is on: it is reading the sessions already on this computer and from now on it follows your jobs by itself. Ask \"open the dashboard\" to see them. To understand the activities it uses a fast model from your subscription, at most every three hours: to do without, ask \"turn off the automatic analysis\".": "O Gestionale está ativo: está a ler as sessões que já existem no computador e a partir de agora segue os teus projetos sozinho. Pede «abre o painel» para os ver. Para entender as atividades usa um modelo rápido da tua subscrição, no máximo a cada três horas: para o dispensar, pede «desliga a análise automática».",
+ "Gestionale is on: it follows your jobs by itself, starting from the sessions already on this computer. Ask \"open the dashboard\" to see them. At most once a day it asks a light model for the name of new work, using few tokens: to do without, ask \"turn off the automatic analysis\".": "O Gestionale está ativo: segue os teus projetos sozinho, a partir das sessões que já existem no computador. Pede «abre o painel» para os ver. No máximo uma vez por dia pergunta a um modelo leve o nome dos trabalhos novos, com poucos tokens: para o dispensar, pede «desliga a análise automática».",
  "Graphics and images": "Gráficos e imagens",
  "Hourly yield": "Rendimento por hora",
  "Hours": "Horas",

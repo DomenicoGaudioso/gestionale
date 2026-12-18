@@ -18,9 +18,11 @@ Va bene per qualsiasi mestiere: progettazione, software, grafica, consulenza, te
 
 1. **Riconosce commesse e attività.** Richiesta per richiesta: in una stessa sessione puoi passare dalla relazione al sito e dal sito al preventivo, e ogni cosa finisce al suo posto.
 2. **Conta le ore** di ogni attività, comprese quelle delle sessioni già presenti sul computer.
-3. **Scrive il giornale**: cosa è stato fatto ogni giorno, in parole adatte a un rendiconto.
+3. **Tiene il giornale**: le attività di ogni giorno, pronte per un rendiconto.
 4. **Propone ciò che non può decidere**: cliente, scadenza, revisione chiesta, spesa, consegna avvenuta. Rispondi «conferma tutte» oppure «scarta la 3».
 5. **Ti saluta una volta al giorno** con il lavoro del giorno prima, le scadenze e ciò che puoi fatturare.
+
+Tutto questo costa [pochi token, o nessuno](#quanti-token-consuma).
 
 E quando ti serve: offerta, rendiconto e prospetto di fattura, con logo, recapiti e colore dell'azienda o del professionista.
 
@@ -109,17 +111,35 @@ Il prospetto di fattura segue le regole italiane: regime ordinario e forfettario
 | Cursor, Cline, Windsurf | con un [hook](docs/it/aggiungere-uno-strumento.md) | con `attiva` | dagli indizi ¹ | eventi di prova |
 | Chat di claude.ai e ChatGPT | con `importa` sul file esportato | | dagli indizi ¹ | file di prova |
 
-¹ Nome del ramo, numero del ticket, file modificati. Per capire anche il testo delle richieste: chiedi all'assistente di fare l'analisi, oppure `imposta analisi_con claude` (o `codex`, `gemini`) se hai uno di questi programmi.
+¹ Nome del ramo, numero del ticket, file modificati. Per avere anche nomi chiari e proposte: `imposta analisi_con claude` (o `codex`, `gemini`) se hai uno di questi programmi.
 
 Di norma Claude Code cancella i registri dopo 30 giorni. Il gestionale li raccoglie a ogni sessione, quindi le ore restano.
 
-## Dati, riservatezza e consumo
+## Quanti token consuma
+
+Ore, attività, cruscotto, saluto e documenti li calcola il programma sul tuo computer: **0 token**.
+
+L'IA serve solo per due cose: dare un nome chiaro a un lavoro mai visto prima, e notare un cliente, una scadenza o una spesa nelle tue richieste. Ogni lavoro riceve il nome una volta sola; da lì in poi il programma lo riconosce da sé. Un giro parte al massimo una volta al giorno, solo se c'è qualcosa di nuovo, con il modello più leggero dello strumento che usi.
+
+| Un giro | Claude Code | Codex | Gemini CLI |
+|---|---|---|---|
+| Niente di nuovo | 0 | 0 | 0 |
+| Giornata tipica: 3 lavori nuovi, 2 richieste da controllare | circa 950 | circa 1.300 | circa 700 |
+| Primo giorno: 40 lavori, 12 richieste | circa 2.700 | circa 3.100 | circa 2.500 |
+
+Per confronto, un solo messaggio in un progetto vuoto invia circa 10.000 token con gli stessi strumenti. Sono stime a 4 caratteri per token, fatte su ciò che la versione 0.5.0 invia davvero; il tuo consumo reale è in `stato`.
+
+- **Tetto mensile**: 50.000 token, poi si ferma fino al mese dopo. Si cambia con `imposta token_al_mese 20000`.
+- **Senza IA**: «spegni l'analisi automatica», oppure `imposta analisi no`. Ore e attività continuano a essere riconosciute dagli indizi.
+- **Un altro modello**: `imposta modello_analisi NOME`.
+- Quando chiedi qualcosa sulle tue commesse, l'assistente legge circa 1.200 token di istruzioni, come per qualsiasi skill.
+
+## Dati e riservatezza
 
 - **Il registro resta sul tuo computer**, in `.gestionale` nella cartella utente. Il gestionale non ha un server e il suo codice non apre connessioni di rete.
-- **L'analisi automatica usa il tuo abbonamento.** Le richieste nuove vengono rilette da un modello veloce dello stesso strumento che le ha ricevute: quelle fatte a Claude tornano a Claude, quelle fatte a Codex a Codex. Se scegli `analisi_con`, vanno tutte allo strumento scelto.
-- **Cosa legge l'analisi**: i primi 160 caratteri di ogni richiesta, i nomi dei file toccati, i nomi delle attività. Mai il contenuto dei file.
-- **Quanto consuma**: un giro ogni tre ore al massimo, solo se ci sono richieste nuove. Parte senza strumenti e non può modificare nulla.
-- **Per spegnerla**: «spegni l'analisi automatica», oppure `imposta analisi no`. Ore e attività continuano a essere riconosciute dagli indizi.
+- **L'analisi automatica usa il tuo abbonamento.** Ogni richiesta torna solo allo strumento che l'ha ricevuta: quelle fatte a Claude a Claude, quelle fatte a Codex a Codex. Se scegli `analisi_con`, vanno tutte allo strumento scelto.
+- **Cosa legge l'analisi**: per ogni lavoro nuovo, l'inizio di due richieste e i nomi di tre file; i primi 160 caratteri delle richieste che sembrano citare un cliente, una data o un importo; i nomi di commesse e attività. Mai il contenuto dei file.
+- **Cosa può fare**: solo rispondere con un testo, che il programma controlla. Parte senza strumenti e non può modificare nulla.
 - **Cosa viene salvato**: per ogni richiesta i primi 160 caratteri e i file toccati. Compaiono nel cruscotto e nella scheda interna, mai nei documenti per il cliente.
 - Fai una copia di `.gestionale`: è la base delle tue fatture. Non caricarla in una repo pubblica. Per spostarla imposta la variabile `GESTIONALE_HOME`.
 

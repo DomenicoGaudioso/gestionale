@@ -228,7 +228,7 @@ def command_lavora(_options) -> None:
         workspace.write_dashboard()
         if workspace.config["analisi"]:
             outcome = analysis.run(workspace.store, workspace.entries, workspace.config)
-            if outcome["richieste"]:
+            if outcome["nomi"] or outcome["proposte"]:
                 Workspace(refresh=False).write_dashboard()
         automation.refresh_program()
     except Exception as error:
@@ -289,7 +289,11 @@ def command_stato(_options) -> None:
     entries = storage.load_entries()
     waiting = analysis.pending(store, entries, config)
     print(t("\nDashboard: {path}", path=dashboard.output_path()))
-    print(t("Requests still to understand: {requests}. Proposals to confirm: {proposals}.", requests=len(waiting), proposals=len(analysis.open_proposals(entries, config))))
+    counts = {"n": analysis.size_of(waiting), "proposals": len(analysis.open_proposals(entries, config))}
+    print(t("New things to understand: {n}. Proposals to confirm: {proposals}.", **counts))
+    usage = analysis.spent()
+    limit = number(config["token_al_mese"], 0) if config["token_al_mese"] else t("no limit")
+    print(t("Automatic analysis this month: {tokens} tokens in {rounds} rounds (limit: {limit}).", tokens=number(usage["token"], 0), rounds=usage["giri"], limit=limit))
     programs = [name for name in ("claude", "codex", "gemini") if analysis.find_program(name)]
     print(t("Programs available for the analysis: {list}", list=", ".join(programs) or t("(none)")))
     print(t("Periodic job of the system: {state}", state=t("on") if automation.is_scheduled() else t("off")))
@@ -557,9 +561,9 @@ def _print_work(content: dict, with_requests: bool) -> None:
             print(f"  {item['data'].isoformat()}  {item['attivita'][:160]}")
     if with_requests:
         found = content["richieste"]
-        latest = ", " + t("the latest {n}", n=80) if len(found) > 80 else ""
+        latest = ", " + t("the latest {n}", n=30) if len(found) > 30 else ""
         print("\n" + t("Requests made to the AI: {n}", n=len(found)) + latest)
-        for item in found[-80:]:
+        for item in found[-30:]:
             print(f"  {item['data']}  {item['testo']}")
     if content["consegne_registrate"]:
         print(t("\nDeliverables already saved:"))
@@ -717,9 +721,9 @@ def command_attivita(options) -> None:
             table.append([terms.show(row["nome"]), number(row["ore"]), share, row["richieste"], report.show_date(row["al"])])
         print_table([t("Activity"), t("Hours"), t("Share"), t("Requests"), t("Last day")], table, right=(1, 2, 3))
         print()
-    waiting = len(analysis.pending(workspace.store, workspace.entries, workspace.config))
+    waiting = len(analysis.unnamed(workspace.store, workspace.entries, workspace.config))
     if waiting:
-        print(t("{n} requests are assigned only from clues (files and branches). To understand them better: {command}.", n=waiting, command=terms.command("analisi")))
+        print(t("{n} activities still have the name of their files. To name them: {command}.", n=waiting, command=terms.command("analisi")))
 
 
 def _change_activity(options) -> None:
@@ -773,47 +777,45 @@ def _change_activity(options) -> None:
 
 
 def command_analisi(options) -> None:
-    """Fa capire le richieste a un modello, o alla stessa IA che sta usando il programma."""
+    """Fa capire ciò che è nuovo a un modello, o alla stessa IA che sta usando il programma."""
     workspace = Workspace(refresh=not options.fermo)
-    waiting = analysis.pending(workspace.store, workspace.entries, workspace.config)
-    if options.domanda:
-        if not waiting:
-            print(t("Nothing to understand: every request is already assigned."))
-            return
-        batch = waiting[-analysis.BATCH :]
-        storage.write_state("domanda", {"richieste": batch})
-        known = analysis.known_activities(workspace.days, workspace.entries)
-        print(analysis.INSTRUCTIONS)
-        print("\n" + t("Save the answer to a file and record it with {command}.", command=terms.command("analisi --risposta FILE")) + "\n")
-        print(analysis.build_question(batch, known, workspace.config))
-        return
     if options.risposta:
-        batch = storage.read_state("domanda").get("richieste")
-        if not batch:
+        batch = storage.read_state("domanda")
+        if not batch.get("nomi") and not batch.get("testi"):
             raise GestionaleError(t("The question comes first: {command}.", command=terms.command("analisi --domanda")))
         try:
             answer = analysis.parse_answer(Path(options.risposta).expanduser().read_text(encoding="utf-8-sig"))
         except OSError as error:
             raise GestionaleError(t("Cannot read {file}: {error}", file=options.risposta, error=error)) from error
         counts = change_entries(lambda entries: analysis.apply_answer(entries, batch, answer))
-        _print_analysis(counts, max(0, len(waiting) - counts["richieste"]))
+        analysis.mark_seen(batch)
+        storage.write_state("domanda", {})
+        _print_analysis(counts)
         return
-    if not waiting:
-        print(t("Nothing to understand: every request is already assigned."))
+    waiting = analysis.pending(workspace.store, workspace.entries, workspace.config, options.tutto)
+    if not analysis.size_of(waiting):
+        print(t("Nothing new to understand."))
         return
-    outcome = analysis.run(workspace.store, workspace.entries, workspace.config, force=True)
+    if options.domanda:
+        batch = analysis.first_batch(waiting)
+        storage.write_state("domanda", batch)
+        print(analysis.INSTRUCTIONS)
+        print("\n" + t("Save the answer to a file and record it with {command}.", command=terms.command("analisi --risposta FILE")) + "\n")
+        print(analysis.build_question(batch, analysis.known_activities(workspace.days, workspace.entries), workspace.config))
+        return
+    outcome = analysis.run(workspace.store, workspace.entries, workspace.config, force=True, everything=options.tutto)
     for error in outcome["errori"]:
         print(error)
-    _print_analysis(outcome, max(0, len(waiting) - outcome["richieste"]))
-
-
-def _print_analysis(counts: dict, left: int) -> None:
-    print(
-        t("Understood {requests} requests, {activities} new activities, {proposals} proposals to confirm.", requests=counts['richieste'], activities=counts['attivita'], proposals=counts['proposte'])
-    )
-    if left:
+    _print_analysis(outcome)
+    if outcome["token"]:
+        print(t("Tokens used: {n}.", n=number(outcome["token"], 0)))
+    elif not outcome["errori"]:
         commands = {"one": terms.command("analisi --domanda"), "two": terms.command("analisi --risposta FILE")}
-        print(t("{n} are left: you can read them yourself with {one} and record them with {two}.", n=left, **commands))
+        print(t("No program can do it: read it yourself with {one} and record the answer with {two}.", **commands))
+
+
+def _print_analysis(counts: dict) -> None:
+    print(t("{n} activities named, {proposals} proposals to confirm.", n=counts["nomi"], proposals=counts["proposte"]))
 
 
 def command_proposte(options) -> None:
@@ -1172,16 +1174,28 @@ def command_revisione(options) -> None:
 def command_descrivi(options) -> None:
     workspace = Workspace(refresh=False)
     project = workspace.resolve(options.commessa)
-    key = f"{project}|{options.data.isoformat()}"
+    if options.da:
+        # Tutte insieme: un comando solo invece di uno per giornata.
+        try:
+            texts = json.loads(Path(options.da).expanduser().read_text(encoding="utf-8-sig"))
+            chosen = {date.fromisoformat(day).isoformat(): str(text) for day, text in texts.items()}
+        except (OSError, ValueError, AttributeError) as error:
+            raise GestionaleError(t("Cannot read {file}: {error}", file=options.da, error=error)) from error
+    elif options.data:
+        chosen = {options.data.isoformat(): options.testo}
+    else:
+        raise GestionaleError(t("Give a date with its text, or a file."))
 
     def action(entries):
-        if options.testo:
-            entries["descrizioni"][key] = options.testo
-        else:
-            entries["descrizioni"].pop(key, None)
+        for day, text in chosen.items():
+            if text:
+                entries["descrizioni"][f"{project}|{day}"] = text
+            else:
+                entries["descrizioni"].pop(f"{project}|{day}", None)
 
     change_entries(action)
-    print(f"{project}, {report.show_date(options.data)}: {options.testo or t('description removed')}")
+    for day, text in chosen.items():
+        print(f"{project}, {report.show_date(date.fromisoformat(day))}: {text or t('description removed')}")
 
 
 def command_fatturato(options) -> None:
@@ -1333,22 +1347,15 @@ def command_rendiconto(options) -> None:
         print("\n" + t("The product card is missing: with {one} and {two} the document also explains what you delivered.", one=terms.command("lavoro"), two=terms.command("prodotto")))
     if not by_hours and not options.con_ore:
         return
-    missing = []
-    automatic = []
+    plain = []
     for item in result["giornate"]:
-        key = f"{project}|{item.day.isoformat()}"
-        if key in workspace.entries["descrizioni"] or not hr.is_billable(item, settings):
+        if f"{project}|{item.day.isoformat()}" in workspace.entries["descrizioni"] or not hr.is_billable(item, settings):
             continue
-        if key in workspace.entries["descrizioni_auto"]:
-            automatic.append(f"  {report.show_date(item.day)}: {workspace.entries['descrizioni_auto'][key]}")
-        elif not item.notes:
-            missing.append(report.show_date(item.day))
-    if automatic:
-        print(t("\nDescriptions written by the analysis, to re-read before sending:"))
-        print("\n".join(dict.fromkeys(automatic)))
-    if missing:
-        days = ", ".join(dict.fromkeys(missing))
-        print("\n" + t("Days without a description: {list}", list=days))
+        text = report.day_description(project, item.day, [item], workspace.store, workspace.entries, False)
+        plain.append(f"  {item.day.isoformat()}: {text}")
+    if plain:
+        print("\n" + t("Days described only by activities and notes. To write something better: {command}.", command=terms.command("descrivi NOME --da FILE")))
+        print("\n".join(dict.fromkeys(plain)))
 
 
 def command_fattura(options) -> None:
@@ -1554,6 +1561,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = add("analisi", command_analisi, t("Understand now the requests not yet assigned"))
     sub.add_argument("--domanda", action="store_true", help=t("print the material, for the AI in use to read"))
+    sub.add_argument("--tutto", action="store_true", help=t("also the work older than a month"))
     sub.add_argument("--risposta", metavar="FILE", help=t("save the answer to the question"))
     with_frozen(sub)
 
@@ -1623,8 +1631,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = add("descrivi", command_descrivi, t("Text of a day in the statement"))
     sub.add_argument("commessa")
-    sub.add_argument("data", type=parse_day)
+    sub.add_argument("data", type=parse_day, nargs="?")
     sub.add_argument("testo", nargs="?", default="")
+    sub.add_argument("--da", metavar="FILE", help=t("JSON file with several days: date and text"))
 
     sub = add("prezzo", command_prezzo, t("How much to ask, by each pricing basis"))
     sub.add_argument("commessa")

@@ -5,7 +5,7 @@ la commessa, si riconosce richiesta per richiesta, così una stessa sessione pu�
 contenerne molte. Vale la prima indicazione disponibile:
 
 1. ciò che ha deciso l'utente;
-2. ciò che ha capito l'analisi automatica;
+2. il nome dato dall'analisi automatica a quel pezzo di lavoro;
 3. gli indizi: ramo di lavoro, cartella o file toccati, attività appena precedente.
 """
 
@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 import tempfile
-from collections import Counter
+from collections import Counter, namedtuple
 from pathlib import Path
 
 from .adapters.base import normalize_path
@@ -150,38 +150,45 @@ def _area_of_branch(branch: str) -> str:
     return _pretty(last)
 
 
-def area_of_turn(hints: dict, root: str) -> str:
+# key: cosa distingue il pezzo di lavoro; name: come si chiama finché non ha un nome migliore;
+# clear: il nome va già bene così, perché l'ha scelto una persona (un ramo, un ticket).
+Clue = namedtuple("Clue", "key name clear")
+
+
+def area_of_turn(hints: dict, root: str) -> tuple:
+    """Nome ricavato dagli indizi della singola richiesta, e se è già chiaro."""
     branch = _area_of_branch(hints.get("r", ""))
     if branch:
-        return branch
+        return branch, True
     for match in ISSUE.finditer(hints.get("t", "")):
         code = match.group(0)
         if not STANDARDS.match(code):
-            return f"Ticket {code}"
+            return f"Ticket {code}", True
     areas = Counter(filter(None, (_area_of_file(name, root) for name in hints.get("f") or [])))
     specific = Counter({name: count for name, count in areas.items() if name not in ("Configurazione", "Documentazione")})
-    chosen = specific or areas
-    return chosen.most_common(1)[0][0] if chosen else ""
+    if specific:
+        return specific.most_common(1)[0][0], False
+    return (areas.most_common(1)[0][0], True) if areas else ("", False)
+
+
+def clues(session_id: str, session: dict) -> list:
+    """L'indizio di ogni turno. Chi non ne ha segue il turno vicino, e in mancanza vale la sessione intera."""
+    root = session.get("radice") or session.get("cartella") or ""
+    areas = [area_of_turn(hints_of(turn), root) for turn in session["turni"]]
+    for indexes in (range(len(areas)), range(len(areas) - 1, -1, -1)):
+        near = ("", False)
+        for index in indexes:
+            if areas[index][0]:
+                near = areas[index]
+            else:
+                areas[index] = near
+    alone = Clue(f"#{session_id}", session.get("titolo") or GENERIC, False)
+    return [Clue(name.lower(), name, clear) if name else alone for name, clear in areas]
 
 
 def infer(session: dict) -> list:
-    """Attività di ogni turno secondo gli indizi. Chi non ne ha segue il turno vicino."""
-    root = session.get("radice") or session.get("cartella") or ""
-    areas = [area_of_turn(hints_of(turn), root) for turn in session["turni"]]
-    previous = ""
-    for index, area in enumerate(areas):
-        if area:
-            previous = area
-        else:
-            areas[index] = previous
-    following = ""
-    for index in range(len(areas) - 1, -1, -1):
-        if areas[index]:
-            following = areas[index]
-        else:
-            areas[index] = following
-    title = session.get("titolo") or ""
-    return [area or title or GENERIC for area in areas]
+    """Attività di ogni turno secondo i soli indizi."""
+    return [clue.name for clue in clues("", session)]
 
 
 def hints_of(turn: list) -> dict:
@@ -189,6 +196,16 @@ def hints_of(turn: list) -> dict:
 
 
 # --- Attribuzione finale ------------------------------------------------------
+
+
+def presentable(project: str, entries: dict) -> set:
+    """Nomi che si possono mostrare a un cliente: dati da una persona o dall'analisi, non ricavati dai file."""
+    card = entries["prodotti"].get(project) or {}
+    names = {item["nome"] for item in card.get("consegne") or []}
+    names |= {record["a"] for known in entries["nomi"].values() for record in known.values() if not record.get("i")}
+    names |= {rule["a"] for rules in entries["alias"].values() for rule in rules.values()}
+    names |= {entry.get("attivita") for entry in entries["ore"]}
+    return names - {"", None, GENERIC}
 
 
 def follow_alias(entries: dict, project: str, activity: str) -> tuple:
@@ -207,7 +224,8 @@ def attribute(session_id: str, session: dict, config: dict, entries: dict) -> li
     base = project_of(session_id, session, config, entries["sessioni"])
     chosen = (entries["sessioni"].get(session_id) or {}).get("attivita")
     labels = entries["attribuzioni"].get(session_id) or {}
-    inferred = infer(session)
+    named = entries["nomi"].get(base) or {}
+    inferred = clues(session_id, session)
     result = []
     for index, turn in enumerate(session["turni"]):
         label = labels.get(str(turn[0])) or {}
@@ -220,8 +238,12 @@ def attribute(session_id: str, session: dict, config: dict, entries: dict) -> li
             activity, origin = chosen, USER
         elif label:
             activity, origin = label["a"], AUTO
+        elif inferred[index].key in named:
+            record = named[inferred[index].key]
+            project = record.get("c") or project
+            activity, origin = record["a"], AUTO
         else:
-            activity, origin = inferred[index], "indizi"
+            activity, origin = inferred[index].name, "indizi"
         project, activity = follow_alias(entries, project, activity)
         result.append((project, activity, origin))
     return result

@@ -9,23 +9,26 @@ La **commessa** viene dalla cartella in cui si lavora, o da cartelle e parole as
 L'**attività** si decide per ogni singola richiesta. Vale la prima indicazione disponibile:
 
 1. ciò che ha deciso l'utente;
-2. ciò che ha capito l'analisi automatica leggendo la richiesta;
-3. gli indizi: nome del ramo, numero del ticket, cartella o file modificati;
+2. il nome già dato a quel pezzo di lavoro, riconosciuto da cartella o file modificati;
+3. gli indizi così come sono: nome del ramo, numero del ticket, cartella o file;
 4. se non c'è nulla, l'attività della richiesta vicina nella stessa sessione, poi il titolo della sessione, poi «Varie».
 
 Le ore delle attività sommate danno sempre le ore della commessa.
 
-## Cosa può fare l'analisi
+## Quando si usa l'IA, e quanto costa
 
-Riceve i primi 160 caratteri di ogni richiesta, i nomi dei file toccati e i nomi delle attività già note. Risponde con un testo che il programma controlla: non ha strumenti e non può toccare i file.
+Ore, commesse e attività si riconoscono senza IA. Al modello si chiedono solo due cose:
 
-| Decide da sola | Propone soltanto |
+| Cosa | Quando |
 |---|---|
-| attività di ogni richiesta | cliente |
-| descrizione di attività e giornate | scadenza, spesa |
-| stato `in corso` o `pronta` | revisione chiesta dal cliente, consegna avvenuta |
+| un nome chiaro per un pezzo di lavoro nuovo («src.py» diventa «Verifiche») | una volta sola: da lì in poi lo riconosce il programma |
+| cliente, scadenza, revisione, spesa o consegna scritti in una richiesta | solo per le richieste che contengono parole come «cliente», «entro», «speso», al massimo 12 per giro |
 
-Ciò che ha scritto o confermato l'utente non viene mai cambiato. Parte da sola quando ci sono almeno 5 richieste nuove, o una più vecchia di un giorno, e mai più spesso di ogni 3 ore. Legge al massimo 180 richieste per giro, dalle più recenti: il passato si completa nei giri successivi.
+Se non c'è nulla di nuovo non parte nessuna chiamata. Altrimenti parte **al massimo una volta al giorno**, con un modello leggero, senza strumenti e senza le istruzioni che il programma aggiungerebbe di solito. Legge il lavoro dell'ultimo mese; per il resto c'è `analisi --tutto`.
+
+`stato` mostra i token usati nel mese, come li dichiara il programma. Raggiunto `token_al_mese` l'analisi automatica si ferma fino al mese dopo, e le ore continuano a essere contate.
+
+Il modello propone soltanto: cliente, scadenze, spese, revisioni e consegne vanno confermate. Ciò che ha scritto l'utente non viene mai cambiato. Nei documenti per il cliente compaiono solo nomi dati da te o dall'analisi, mai i nomi dei file.
 
 ## Valore del prodotto
 

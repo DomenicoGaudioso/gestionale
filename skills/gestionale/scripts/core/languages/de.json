@@ -77,7 +77,7 @@
  "Fee by product plus extra hours": "Honorar nach Leistung plus Zusatzstunden",
  "fix": "Nachbesserung",
  "flat-rate": "pauschal (Italien)",
- "Gestionale is on: it is reading the sessions already on this computer and from now on it follows your jobs by itself. Ask \"open the dashboard\" to see them. To understand the activities it uses a fast model from your subscription, at most every three hours: to do without, ask \"turn off the automatic analysis\".": "Gestionale ist aktiv: Es liest die Sitzungen, die schon auf dem Computer liegen, und verfolgt deine Aufträge ab jetzt von selbst. Sag „öffne die Übersicht“, um sie zu sehen. Um die Tätigkeiten zu verstehen, nutzt es höchstens alle drei Stunden ein schnelles Modell aus deinem Abo. Zum Abschalten sag „schalte die automatische Analyse aus“.",
+ "Gestionale is on: it follows your jobs by itself, starting from the sessions already on this computer. Ask \"open the dashboard\" to see them. At most once a day it asks a light model for the name of new work, using few tokens: to do without, ask \"turn off the automatic analysis\".": "Gestionale ist aktiv: Es verfolgt deine Aufträge von selbst, ausgehend von den Sitzungen, die schon auf dem Computer liegen. Sag „öffne die Übersicht“, um sie zu sehen. Höchstens einmal am Tag fragt es ein leichtes Modell mit wenigen Token nach dem Namen neuer Arbeiten. Zum Abschalten sag „schalte die automatische Analyse aus“.",
  "Graphics and images": "Grafik und Bilder",
  "Hourly yield": "Ertrag pro Stunde",
  "Hours": "Stunden",

@@ -18,7 +18,7 @@ Periodo, dove indicato: `--oggi`, `--settimana`, `--mese`, `--mese 2026-11`, `--
 | `proposte [--json]` | ciò che aspetta una conferma, con il numero |
 | `conferma NUMERO...` o `conferma tutte` | accetta: cliente, scadenza, revisione, spesa o consegna vengono registrati |
 | `scarta NUMERO...` o `scarta tutte` | rifiuta; la stessa proposta non torna |
-| `analisi` | capisce subito le richieste in attesa, senza aspettare il prossimo giro |
+| `analisi [--tutto]` | dà subito un nome ai lavori nuovi; con `--tutto` anche a quelli più vecchi di un mese |
 | `analisi --domanda` | stampa istruzioni e materiale, perché risponda l'IA in uso |
 | `analisi --risposta FILE` | registra la risposta JSON alla domanda |
 
@@ -84,7 +84,7 @@ Con il criterio `ore` il rendiconto parte dal giorno dopo l'ultima fattura e acc
 | `giornate [--commessa C] [periodo]` | ore giorno per giorno, con l'attività |
 | `sessioni [--commessa C] [--senza-commessa] [periodo]` | sessioni raccolte, con il codice |
 | `voci [--commessa C]` | ore, spese, revisioni e fatture inserite a mano, con il numero |
-| `stato` | cartella dei dati, ultima raccolta, impostazioni, richieste da capire, ultimo problema |
+| `stato` | cartella dei dati, ultima raccolta, impostazioni, cose da capire, token usati nel mese, ultimo problema |
 
 ## Registrare
 
@@ -97,6 +97,7 @@ Con il criterio `ore` il rendiconto parte dal giorno dopo l'ultima fattura e acc
 | `revisione C [--nota T] [--data D]` | apre un giro di revisione |
 | `revisione C --chiudi [--data D]` | lo chiude; la data è l'ultimo giorno compreso |
 | `descrivi C DATA "TESTO"` | testo della giornata; senza testo lo toglie |
+| `descrivi C --da FILE` | più giornate insieme, da un JSON `{"2026-12-01": "testo"}` |
 | `elimina NUMERO` | toglie una voce inserita a mano |
 | `importa FILE` | chat esportate da claude.ai o ChatGPT (`conversations.json` o `.zip`) |
 | `attiva [--ogni ORE]` / `attiva --togli` | raccolta e cruscotto periodici a cura del sistema, anche a strumenti chiusi |
@@ -164,5 +165,7 @@ Tipi: `lavoro`, `revisione`, `extra` (fuori dalle consegne), `correzione` e `non
 | `nota_ia` | no | riga sull'uso dell'IA in offerta e rendiconto |
 | `valuta` | € | simbolo |
 | `analisi` | sì | `no` per spegnere l'analisi automatica |
+| `token_al_mese` | 50000 | tetto mensile dell'analisi automatica: oltre si ferma; 0 per nessun tetto |
+| `modello_analisi` | | nome di un modello, se non vuoi quello leggero scelto da solo |
 | `analisi_con` | | `claude`, `codex` o `gemini` per farla fare sempre allo stesso; `stesso` per tornare allo strumento che ha ricevuto la richiesta |
 | `saluto` | sì | riepilogo una volta al giorno all'apertura dello strumento |

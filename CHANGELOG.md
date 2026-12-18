@@ -2,6 +2,22 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com) and versions follow [Semantic Versioning](https://semver.org).
 
+## [0.5.0] - 2026-12-18
+
+### Changed
+- The automatic analysis uses far fewer tokens: about 1,000 on a typical day, 0 when there is nothing new. It runs at most once a day instead of every three hours, with the lightest model of each tool and without the instructions and tools that the program would add.
+- Each piece of work gets its name once. From then on it is recognised on your computer, without AI.
+- Only requests that seem to mention a client, a date or an amount are read for proposals.
+- The instructions read by the assistant are less than half as long.
+
+### Added
+- `monthly_tokens`, a monthly cap (50,000 unless you change it), and `analysis_model`.
+- `status` shows the tokens used this month.
+- `describe JOB --file FILE` writes several days at once.
+
+### Removed
+- The analysis no longer writes the sentences of the journal, nor marks an activity as ready. Days are described by the names of the activities; for a statement the assistant can write the sentences when you ask for it.
+
 ## [0.4.0] - 2026-12-18
 
 First public release.
@@ -20,4 +36,5 @@ First public release.
 - Automatic analysis with proposals to confirm, daily greeting, periodic job run by the system.
 - Logs of GitHub Copilot CLI, Qwen Code, Kimi Code and OpenCode, besides Claude Code, Codex and Gemini CLI.
 
-[0.4.0]: https://github.com/DomenicoGaudioso/gestionale/releases/tag/v0.4.0
+[0.5.0]: https://github.com/DomenicoGaudioso/gestionale/releases/tag/v0.5.0
+[0.4.0]: https://github.com/DomenicoGaudioso/gestionale/tree/5186096f4e2710e929b913a507315c71fe4075e3

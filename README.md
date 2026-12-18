@@ -18,9 +18,11 @@ It suits any trade: engineering, software, design, consulting, writing, training
 
 1. **It recognises jobs and activities**, request by request: in one session you can go from the report to the website and from the website to the quote, and each thing lands in its place.
 2. **It counts the hours** of every activity, including those of the sessions already on your computer.
-3. **It writes the journal**: what was done each day, in words fit for a work statement.
+3. **It keeps the journal**: the activities of each day, ready for a work statement.
 4. **It proposes what it cannot decide**: client, deadline, requested revision, expense, delivery. Answer "confirm all" or "discard number 3".
 5. **It greets you once a day** with the previous day's work, the deadlines and what you can invoice.
+
+All this costs [few tokens, or none](#how-many-tokens-it-uses).
 
 And when you need them: quote, work statement and invoice breakdown, with the logo, contacts and colour of your company.
 
@@ -109,17 +111,35 @@ The invoice breakdown handles one tax on the total (`tax_scheme simple`) or the 
 | Cursor, Cline, Windsurf | with a [hook](docs/adding-a-tool.md) | with `enable` | from clues ¹ | sample events |
 | claude.ai and ChatGPT chats | with `import` on the exported file | | from clues ¹ | sample files |
 
-¹ Branch name, ticket number, changed files. To understand the text of the requests too: ask the assistant to run the analysis, or `set analysis_with claude` (or `codex`, `gemini`) if you have one of these programs.
+¹ Branch name, ticket number, changed files. For clear names and proposals as well: `set analysis_with claude` (or `codex`, `gemini`) if you have one of these programs.
 
 Claude Code normally deletes its logs after 30 days. Gestionale collects them at every session, so the hours stay.
 
-## Data, privacy and usage
+## How many tokens it uses
+
+Hours, activities, dashboard, greeting and documents are worked out by the program on your computer: **0 tokens**.
+
+AI is needed for two things only: giving a clear name to a piece of work never seen before, and spotting a client, a deadline or an expense in your requests. Each piece of work is named once; from then on the program recognises it by itself. A round starts at most once a day, only if there is something new, with the lightest model of the tool you use.
+
+| One round | Claude Code | Codex | Gemini CLI |
+|---|---|---|---|
+| Nothing new | 0 | 0 | 0 |
+| Typical day: 3 new pieces of work, 2 requests to check | about 950 | about 1,300 | about 700 |
+| First day: 40 pieces of work, 12 requests | about 2,700 | about 3,100 | about 2,500 |
+
+For comparison, a single message in an empty project sends about 10,000 tokens with the same tools. These are estimates at 4 characters per token, taken on what version 0.5.0 actually sends; your real figure is in `status`.
+
+- **Monthly cap**: 50,000 tokens, then it stops until the next month. Change it with `set monthly_tokens 20000`.
+- **No AI at all**: "turn off the automatic analysis", or `set analysis no`. Hours and activities are still recognised from the clues.
+- **Another model**: `set analysis_model NAME`.
+- When you ask the assistant something about your jobs, it reads about 1,200 tokens of instructions, as with any skill.
+
+## Data and privacy
 
 - **The register stays on your computer**, in `.gestionale` in your home folder. Gestionale has no server and its code opens no network connections.
-- **The automatic analysis uses your subscription.** New requests are read again by a fast model of the same tool that received them: those made to Claude go back to Claude, those made to Codex to Codex. If you choose `analysis_with`, they all go to the chosen tool.
-- **What the analysis reads**: the first 160 characters of each request, the names of the files touched, the names of the activities. Never the contents of the files.
-- **How much it uses**: one round every three hours at most, only if there are new requests. It runs without tools and cannot change anything.
-- **To turn it off**: "turn off the automatic analysis", or `set analysis no`. Hours and activities are still recognised from the clues.
+- **The automatic analysis uses your subscription.** Each request goes back only to the tool that received it: those made to Claude to Claude, those made to Codex to Codex. If you choose `analysis_with`, they all go to the chosen tool.
+- **What the analysis reads**: for each new piece of work, the start of two requests and the names of three files; the first 160 characters of the requests that seem to mention a client, a date or an amount; the names of jobs and activities. Never the contents of the files.
+- **What it can do**: only answer with a text, which the program checks. It runs without tools and cannot change anything.
 - **What is saved**: for each request the first 160 characters and the files touched. They appear in the dashboard and in the internal sheet, never in documents for the client.
 - Back up `.gestionale`: your invoices rest on it. Do not upload it to a public repository. To move it set the `GESTIONALE_HOME` variable.
 

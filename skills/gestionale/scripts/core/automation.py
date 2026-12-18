@@ -78,9 +78,9 @@ def on_event(payload: dict, make_greeting) -> str:
 
 def welcome() -> str:
     return t(
-        "Gestionale is on: it is reading the sessions already on this computer and from now on it follows your jobs by itself. "
-        "Ask \"open the dashboard\" to see them. To understand the activities it uses a fast model from your subscription, "
-        "at most every three hours: to do without, ask \"turn off the automatic analysis\"."
+        "Gestionale is on: it follows your jobs by itself, starting from the sessions already on this computer. "
+        "Ask \"open the dashboard\" to see them. At most once a day it asks a light model for the name of new work, "
+        "using few tokens: to do without, ask \"turn off the automatic analysis\"."
     )
 
 

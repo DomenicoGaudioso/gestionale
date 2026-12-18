@@ -403,90 +403,119 @@ class Activities(unittest.TestCase):
         self.assertIn(attribution.follow_alias(manual, "Sito", "a")[1], ("a", "b"))
 
 
+def recent(text="", files=(), branch="", days=1, minute=0):
+    """Una richiesta di pochi giorni fa: l'analisi automatica non guarda il lavoro vecchio."""
+    start = int((datetime.now() - timedelta(days=days, minutes=-minute)).timestamp() * 1000)
+    return [start, start + MINUTE, MINUTE, 0, 1, turn(0, text, files, branch)[5]]
+
+
 class Analysis(unittest.TestCase):
-    """Il modello propone; il codice decide cosa accettare."""
+    """Il modello propone; il codice decide cosa accettare, e quando vale la pena di chiedere."""
 
     def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.patch = mock.patch.dict(os.environ, {"GESTIONALE_HOME": self.temporary.name})
+        self.patch.start()
         self.store = {
             "sessioni": {
-                "a": work("Muro", turn(0, "scrivi la relazione, è per l'impresa Verdi entro il 20"), turn(5, "correggi la tabella")),
-                "b": work("", turn(0, "bozza del volantino", hour=15)),
+                "a": work(
+                    "Muro",
+                    recent("imposta il modello", ["modello_muro.py"]),
+                    recent("scrivi la relazione, è per l'impresa Verdi entro il 20", ["relazione.docx"], minute=5),
+                    recent("correggi la tabella", minute=10),
+                ),
+                "b": work("", recent("bozza del volantino", days=2)),
             }
         }
         self.entries = entries()
         self.batch = analysis.pending(self.store, self.entries, config())
 
+    def tearDown(self):
+        self.patch.stop()
+        self.temporary.cleanup()
+
     def answer(self, **changes):
         result = {
-            "richieste": [{"id": 1, "attivita": "Relazione"}, {"id": 2, "attivita": "Relazione"}],
-            "attivita": [{"commessa": "Muro", "nome": "Relazione", "descrizione": "Pronta per il deposito", "stato": "pronta"}],
-            "giornate": [{"commessa": "Muro", "data": "2026-11-10", "testo": "Stesura della relazione"}],
-            "proposte": [{"commessa": "Muro", "tipo": "cliente", "valore": "Impresa Verdi", "perche": "per l'impresa Verdi"}],
+            "names": {"1": "Relazione", "2": "Verifiche", "3": "Volantino"},
+            "jobs": {"3": "Sagra"},
+            "facts": [{"text": 1, "type": "client", "value": "Impresa Verdi"}],
         }
         result.update(changes)
         return result
 
-    def test_a_good_answer_fills_everything(self):
-        self.assertEqual([item["commessa"] for item in self.batch], ["Muro", "Muro", None])
-        answer = self.answer()
-        answer["richieste"].append({"id": 3, "attivita": "Volantino", "commessa": "Sagra"})
-        counts = analysis.apply_answer(self.entries, self.batch, answer)
-        self.assertEqual(counts, {"richieste": 3, "attivita": 1, "proposte": 1})
-        self.assertEqual(analysis.pending(self.store, self.entries, config()), [])
+    def test_only_what_is_new_is_asked(self):
+        self.assertEqual([unit["indizio"] for unit in self.batch["nomi"]], ["Relazione", "Modello muro", attribution.GENERIC])
+        self.assertEqual([item["testo"] for item in self.batch["testi"]], ["scrivi la relazione, è per l'impresa Verdi entro il 20"])
+        question = analysis.build_question(self.batch, {"Muro": ["Tavole"]})
+        self.assertIn("A Muro (Italiano): Tavole", question)
+        self.assertIn("1 A Relazione | relazione.docx | scrivi la relazione", question)
+        self.assertIn("3 - Varie | bozza del volantino", question)
+        self.assertLess(len(analysis.INSTRUCTIONS) + len(question), 1800)  # circa 450 token
+
+    def test_a_name_is_asked_once_and_lasts(self):
+        counts = analysis.apply_answer(self.entries, self.batch, self.answer())
+        self.assertEqual(counts, {"nomi": 3, "proposte": 1})
+        # Lavoro nuovo sugli stessi file: riconosciuto senza chiedere più nulla.
+        self.store["sessioni"]["c"] = work("Muro", recent("rivedi", ["relazione.docx"], days=0), tool="Codex")
+        self.assertEqual(analysis.unnamed(self.store, self.entries, config()), [])
         days = days_of(self.store["sessioni"], manual=self.entries)
-        self.assertEqual({(day.project, name) for day in days for name in day.activities}, {("Muro", "Relazione"), ("Sagra", "Volantino")})
+        found = {(day.project, name) for day in days for name in day.activities}
+        self.assertEqual(found, {("Muro", "Relazione"), ("Muro", "Verifiche"), ("Sagra", "Volantino")})
         card = product.load(self.entries, "Muro")["consegne"][0]
-        self.assertEqual((card["stato"], card["origine"], card["prezzo"]), ("pronta", "auto", None))
+        self.assertEqual((card["stato"], card["origine"], card["prezzo"]), ("in corso", "auto", None))
+
+    def test_clear_clues_cost_nothing(self):
+        store = {"sessioni": {"a": work("Sito", recent("x", branch="pagina-contatti"), recent("vedi #42"), recent("y", ["README.md"], days=3))}}
+        self.assertEqual(analysis.pending(store, entries(), config()), {"nomi": [], "testi": []})
+
+    def test_old_work_is_left_alone_unless_asked(self):
+        store = {"sessioni": {"a": work("Muro", recent("x", ["vecchio.py"], days=90))}}
+        self.assertEqual(analysis.unnamed(store, entries(), config()), [])
+        self.assertEqual(len(analysis.unnamed(store, entries(), config(), everything=True)), 1)
+
+    def test_signals_in_every_language(self):
+        for text in (
+            "il cliente è Rossi", "consegna entro venerdì", "ho speso 64 euro di stampe", "the client is Smith", "deliver it by Friday",
+            "I paid $40 for prints", "le client veut un autre logo", "entrega antes del lunes", "Der Kunde heißt Müller", "o prazo é sexta",
+        ):  # fmt: skip
+            self.assertTrue(analysis.SIGNALS.search(text), text)
+        for text in ("aggiungi la verifica a scorrimento", "fix the margin of the table", "ok procedi", "rendi il titolo più grande", "disegna due tavole"):
+            self.assertIsNone(analysis.SIGNALS.search(text), text)
 
     def test_nonsense_is_dropped(self):
         answer = self.answer(
-            richieste=[{"id": 99, "attivita": "x"}, {"id": "1", "attivita": "x"}, {"id": 1}, "testo"],
-            attivita=[{"commessa": "Altra", "nome": "x"}, {"commessa": "Muro", "nome": "mai usata"}],
-            giornate=[{"commessa": "Muro", "data": "domani", "testo": "x"}, {"commessa": "Altra", "data": "2026-11-10", "testo": "x"}],
-            proposte=[
-                {"commessa": "Muro", "tipo": "cancella", "valore": "x"},
-                {"commessa": "Muro", "tipo": "spesa", "valore": "senza importo"},
-                {"commessa": "Muro", "tipo": "scadenza", "valore": "presto"},
-                {"commessa": "Altra", "tipo": "cliente", "valore": "x"},
+            names={"99": "x", "uno": "x", "1": 5, "2": "  "},
+            jobs=["x"],
+            internal=["x", 99],
+            facts=[
+                {"text": 1, "type": "delete", "value": "x"},
+                {"text": 1, "type": "expense", "value": "senza importo"},
+                {"text": 1, "type": "deadline", "date": "presto"},
+                {"text": 7, "type": "client", "value": "x"},
+                "testo",
             ],
         )
-        self.assertEqual(analysis.apply_answer(self.entries, self.batch, answer), {"richieste": 0, "attivita": 0, "proposte": 0})
-        self.assertEqual(self.entries["descrizioni_auto"], {})
+        self.assertEqual(analysis.apply_answer(self.entries, self.batch, answer), {"nomi": 0, "proposte": 0})
+        self.assertEqual(analysis.apply_answer(self.entries, self.batch, {"names": [], "facts": {}}), {"nomi": 0, "proposte": 0})
         for text in ("niente", "[1]", "{rotto}"):
             with self.assertRaises(storage.GestionaleError):
                 analysis.parse_answer(text)
 
-    def test_the_model_never_overrides_or_delivers(self):
-        self.entries["prodotti"]["Muro"] = {"consegne": [item("Relazione", prezzo=900, dettaglio="Mia")]}
-        answer = self.answer(attivita=[{"commessa": "Muro", "nome": "Relazione", "descrizione": "Sua", "stato": "consegnata"}])
-        analysis.apply_answer(self.entries, self.batch, answer)
+    def test_the_model_never_overrides(self):
+        self.entries["prodotti"]["Muro"] = {"consegne": [item("Relazione", prezzo=900, dettaglio="Mia", stato="consegnata")]}
+        analysis.apply_answer(self.entries, self.batch, self.answer())
         card = product.load(self.entries, "Muro")["consegne"][0]
-        self.assertEqual((card["dettaglio"], card["prezzo"], card["stato"]), ("Mia", 900, "da fare"))
+        self.assertEqual((card["dettaglio"], card["prezzo"], card["stato"]), ("Mia", 900, "consegnata"))
+
+    def test_internal_work_is_not_shown_to_the_client(self):
+        analysis.apply_answer(self.entries, self.batch, self.answer(internal=[2]))
+        self.assertEqual([row["nome"] for row in product.load(self.entries, "Muro")["consegne"]], ["Relazione"])
+        self.assertEqual(attribution.presentable("Muro", self.entries), {"Relazione", "Volantino"})
 
     def test_discarded_proposals_do_not_come_back(self):
         analysis.apply_answer(self.entries, self.batch, self.answer())
         self.entries["proposte"][0]["stato"] = "scartata"
         self.assertEqual(analysis.apply_answer(self.entries, self.batch, self.answer())["proposte"], 0)
-
-    def test_confirm(self):
-        rows = [
-            {"tipo": "cliente", "valore": "Impresa Verdi"},
-            {"tipo": "scadenza", "data": "2026-11-20"},
-            {"tipo": "spesa", "valore": "64,40 Stampe", "data": "2026-11-11"},
-            {"tipo": "revisione", "valore": "Cambiare il paramento", "data": "2026-11-10"},
-            {"tipo": "consegnata", "valore": "relazione", "data": "2026-11-12"},
-        ]
-        answer = self.answer(proposte=[{"commessa": "Muro", **row} for row in rows])
-        analysis.apply_answer(self.entries, self.batch, answer)
-        settings = config()
-        for proposal in analysis.open_proposals(self.entries, settings):
-            analysis.confirm(proposal, self.entries, settings)
-        self.assertEqual(settings["progetti"]["Muro"], {"cliente": "Impresa Verdi", "scadenza": "2026-11-20"})
-        self.assertEqual((self.entries["spese"][0]["importo"], self.entries["spese"][0]["descrizione"]), (64.40, "Stampe"))
-        self.assertEqual([row["stato"] for row in product.load(self.entries, "Muro")["consegne"]], ["consegnata"])
-        days = days_of(self.store["sessioni"], settings, self.entries)
-        self.assertEqual([day.project for day in days if day.kind == "revisione"], ["Muro"])
-        self.assertEqual(analysis.open_proposals(self.entries, settings), [])
 
     def test_what_the_user_already_wrote_is_not_asked(self):
         analysis.apply_answer(self.entries, self.batch, self.answer())
@@ -494,21 +523,116 @@ class Analysis(unittest.TestCase):
         known = config(progetti={"Muro": {"cliente": "Impresa Verdi S.r.l."}})
         self.assertEqual(analysis.open_proposals(self.entries, known), [])
 
+    def test_confirm(self):
+        today = date.today().isoformat()
+        facts = [
+            {"type": "client", "value": "Impresa Verdi"},
+            {"type": "deadline", "date": "2027-11-20"},
+            {"type": "expense", "value": "64,40 Stampe", "date": today},
+            {"type": "revision", "value": "Cambiare il paramento", "date": date.fromtimestamp(self.batch["testi"][0]["inizio"] / 1000).isoformat()},
+            {"type": "delivered", "value": "relazione", "date": today},
+        ]
+        analysis.apply_answer(self.entries, self.batch, self.answer(facts=[{"text": 1, **fact} for fact in facts]))
+        settings = config()
+        for proposal in analysis.open_proposals(self.entries, settings):
+            analysis.confirm(proposal, self.entries, settings)
+        self.assertEqual(settings["progetti"]["Muro"], {"cliente": "Impresa Verdi", "scadenza": "2027-11-20"})
+        self.assertEqual((self.entries["spese"][0]["importo"], self.entries["spese"][0]["descrizione"]), (64.40, "Stampe"))
+        states = {row["nome"]: row["stato"] for row in product.load(self.entries, "Muro")["consegne"]}
+        self.assertEqual(states, {"Relazione": "consegnata", "Verifiche": "in corso"})
+        days = days_of(self.store["sessioni"], settings, self.entries)
+        self.assertEqual({day.project for day in days if day.kind == "revisione"}, {"Muro"})
+        self.assertEqual(analysis.open_proposals(self.entries, settings), [])
+
     def test_expenses(self):
         self.assertEqual(analysis.parse_expense("1.200 euro Prove di carico"), (1200, "Prove di carico"))
         self.assertEqual(analysis.parse_expense("€ 64,40"), (64.40, "Spesa"))
-        self.assertEqual(analysis.parse_expense("12.50 Marca da bollo"), (12.5, "Marca da bollo"))
+        self.assertEqual(analysis.parse_expense("$40 prints"), (40, "prints"))
         self.assertIsNone(analysis.parse_expense("0 niente"))
 
-    def test_the_question_has_only_what_is_needed(self):
-        question = json.loads(analysis.build_question(self.batch, {"Muro": ["Verifica"]}))
-        self.assertEqual(question["known_activities"], {"Muro": ["Verifica"]})
-        self.assertEqual(question["requests"][1], {"id": 2, "job": "Muro", "date": "2026-11-10", "text": "correggi la tabella"})
-        self.assertEqual(question["languages"], {"": "Italiano"})
+    def test_at_most_once_a_day_and_never_for_nothing(self):
+        now = datetime.now().timestamp()
+        empty = {"nomi": [], "testi": []}
+        self.assertFalse(analysis.due(empty))
+        self.assertTrue(analysis.due(self.batch))
+        fresh = {"nomi": [], "testi": [{"inizio": now * 1000}]}
+        self.assertFalse(analysis.due(fresh))  # una cosa sola può aspettare domani
+        self.assertTrue(analysis.due(fresh, now + 90_000))
+        storage.write_state("analisi", {"ultima": now - 3600 * 10})
+        self.assertFalse(analysis.due(self.batch))
+
+    def test_monthly_limit(self):
+        settings = config(token_al_mese=1000)
+        with mock.patch.object(analysis, "find_program", lambda name: name), mock.patch.object(analysis, "ask", return_value=("{}", 1200)) as ask:
+            analysis.run(self.store, self.entries, settings)
+            self.assertEqual((analysis.spent(), ask.call_count), ({"token": 1200, "giri": 1}, 1))
+            storage.write_state("analisi", {})
+            analysis.run(self.store, self.entries, settings)
+            self.assertEqual(ask.call_count, 1)  # tetto raggiunto: fermo fino al mese dopo
+            analysis.run(self.store, self.entries, settings, force=True)
+            self.assertEqual(ask.call_count, 2)  # se lo chiede l'utente, sì
+
+    def test_tokens_declared_by_each_program(self):
+        claude = {"result": "ciao", "usage": {"input_tokens": 10, "cache_read_input_tokens": 5, "output_tokens": 2}}
+        self.assertEqual(analysis.read_output("claude", json.dumps(claude)), ("ciao", 17))
+        lines = [
+            {"type": "item.completed", "item": {"type": "error", "message": "avviso"}},
+            {"type": "item.completed", "item": {"type": "agent_message", "text": "ciao"}},
+            {"type": "turn.completed", "usage": {"input_tokens": 11, "output_tokens": 7}},
+        ]
+        self.assertEqual(analysis.read_output("codex", "\n".join(map(json.dumps, lines))), ("ciao", 18))
+        gemini = {"response": "ciao", "stats": {"models": {"x": {"tokens": {"total": 18}}, "y": {"tokens": {"total": 2}}}}}
+        self.assertEqual(analysis.read_output("gemini", json.dumps(gemini)), ("ciao", 20))
+        self.assertEqual(analysis.read_output("claude", "errore"), ("", 0))
+
+    def test_old_versions_get_a_simpler_command(self):
+        calls = []
+
+        def program(command, **options):
+            calls.append((command, options["input"].decode()))
+            good = "--effort" not in command and "--append-system-prompt-file" not in command
+            output = json.dumps({"result": "{}"}) if good else ""
+            return subprocess.CompletedProcess(command, 0 if good else 1, output.encode(), b"unknown option")
+
+        with mock.patch.object(analysis, "find_program", lambda name: name), mock.patch.object(analysis.subprocess, "run", program):
+            text, tokens = analysis.ask("claude", "domanda")
+        self.assertEqual((text, len(calls)), ("{}", 3))
+        self.assertGreater(tokens, 0)  # non dichiarati: stimati
+        self.assertNotIn("You sort", calls[0][1])
+        self.assertIn("You sort", calls[2][1])
+
+    def test_errors_are_readable(self):
+        wrong = '{\n  "error": {\n    "type": "Error",\n    "message": "Please set \\"GEMINI_API_KEY\\"",\n    "code": 41\n  }\n}'
+        self.assertEqual(analysis._reason("gemini", "", wrong), 'Please set "GEMINI_API_KEY"')
+        self.assertEqual(analysis._reason("codex", '{"type":"error","message":"usage limit reached"}', ""), "usage limit reached")
+        self.assertEqual(analysis._reason("claude", '{"is_error":true,"result":"Please run /login"}', ""), "Please run /login")
+        self.assertEqual(analysis._reason("claude", "", "prima\nultima riga"), "ultima riga")
+
+    def test_settings_unknown_to_codex_are_dropped(self):
+        calls = []
+
+        def program(command, **_options):
+            if "debug" in command:
+                models = [{"slug": "grande", "visibility": "list", "priority": 1, "description": "Most capable"}]
+                models.append({"slug": "piccolo", "visibility": "list", "priority": 8, "description": "Fast and affordable"})
+                return subprocess.CompletedProcess(command, 0, json.dumps({"models": models}).encode(), b"")
+            calls.append(command)
+            if "features.goals=false" in command:
+                return subprocess.CompletedProcess(command, 1, b"", b"Error: unknown configuration field `features.goals` for -c")
+            line = {"type": "item.completed", "item": {"type": "agent_message", "text": "{}"}}
+            return subprocess.CompletedProcess(command, 0, json.dumps(line).encode(), b"")
+
+        with mock.patch.object(analysis, "find_program", lambda name: name), mock.patch.object(analysis.subprocess, "run", program):
+            analysis.ask("codex", "domanda")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls[0]) - len(calls[1]), 2)
+        self.assertIn("catalogo-codex.json", " ".join(calls[1]))
+        self.assertIn("piccolo", calls[1])
+        self.assertIn("features.hooks=false", calls[1])
 
     def test_environment_cannot_start_itself_again(self):
         with mock.patch.dict(os.environ, {"CLAUDECODE": "1", "CLAUDE_CODE_SSE_PORT": "1", "CLAUDE_CODE_USE_BEDROCK": "1"}):
-            environment = analysis._environment()
+            environment = analysis._environment(Path("istruzioni.md"))
         self.assertNotIn("CLAUDECODE", environment)
         self.assertNotIn("CLAUDE_CODE_SSE_PORT", environment)
         self.assertEqual((environment["CLAUDE_CODE_USE_BEDROCK"], environment[analysis.GUARD]), ("1", "1"))
@@ -805,7 +929,7 @@ class CommandLine(unittest.TestCase):
         self.assertIn("Rossi &amp; Figli", document)
         self.assertIn("Riunione", document)
         self.assertNotIn("segreto del cliente", document)
-        self.assertIn("10/11/2026", output)  # giornata senza descrizione segnalata
+        self.assertIn("2026-11-10: Attività di commessa", output)  # giornata senza descrizione segnalata
         self.run_command("fatturato", "CAP", "215,50", code=1)
         self.run_command("fatturato", "CAP", "215,50", "--fino-a", "30/11/2026", "--numero", "1/2026")
         summary = json.loads(self.run_command("riepilogo", "--json"))
@@ -980,25 +1104,37 @@ class CommandLine(unittest.TestCase):
         self.run_command("lavora")
         self.assertFalse((self.home / "dati" / "sessioni.json").exists())
 
-    def fake_answer(self, _program, question):
-        content = json.loads(question)
-        rows = [{"id": row["id"], "attivita": "Relazione"} for row in content["requests"]]
-        activity = {"commessa": "CAP", "nome": "Relazione", "descrizione": "Pronta per il deposito", "stato": "pronta"}
-        proposal = {"commessa": "CAP", "tipo": "cliente", "valore": "Impresa Verdi", "perche": "per Verdi"}
-        days = [{"commessa": "CAP", "data": "2026-11-10", "testo": "Stesura della relazione"}]
-        return json.dumps({"richieste": rows, "attivita": [activity], "giornate": days, "proposte": [proposal]})
+    def add_recent_work(self):
+        lines = []
+        moment = datetime.now(timezone.utc) - timedelta(days=1)
+        call = {"type": "tool_use", "name": "Edit", "input": {"file_path": "/lavori/clienti/CAP/rel_v2.docx"}}
+        for minute, kind, content in ((0, "user", "il cliente è l'impresa Verdi"), (5, "assistant", [call]), (9, "user", "sistema la tabella"), (14, "assistant", "ok")):
+            stamp = (moment + timedelta(minutes=minute)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+            message = {"role": kind, "content": content}
+            lines.append(json.dumps({"type": kind, "timestamp": stamp, "cwd": "/lavori/clienti/CAP", "message": message}))
+        self.log.with_name("s2.jsonl").write_text("\n".join(lines), encoding="utf-8")
+
+    ANSWER = json.dumps({"names": {"1": "Relazione"}, "facts": [{"text": 1, "type": "client", "value": "Impresa Verdi"}]})
 
     def test_background_round_fills_the_register(self):
-        with mock.patch.object(analysis, "ask", self.fake_answer), mock.patch.object(analysis, "find_program", lambda name: name):
-            self.assertEqual(self.run_command("lavora"), "")
-            with mock.patch.object(analysis, "ask", side_effect=AssertionError("troppo presto")):
+        self.add_recent_work()
+        programs = mock.patch.object(analysis, "find_program", lambda name: name)
+        with programs, mock.patch.object(analysis, "ask", return_value=(self.ANSWER, 900)) as ask:
+            storage.write_state("analisi", {})
+            with mock.patch.object(analysis, "MIN_ITEMS", 1):
+                self.assertEqual(self.run_command("lavora"), "")
                 self.run_command("lavora")
+                self.assertEqual(ask.call_count, 1)
+                storage.write_state("analisi", {**storage.read_state("analisi"), "ultima": 0})
+                self.run_command("lavora")
+            self.assertEqual(ask.call_count, 1)  # il giorno dopo non c'è nulla di nuovo: costo zero
         data = self.dashboard()
-        row = data["commesse"][0]["attivita"][0]
-        self.assertEqual((row["nome"], row["stato"], round(row["ore"], 2)), ("Relazione", "pronta", 0.82))
+        rows = {row["nome"]: row["stato"] for row in data["commesse"][0]["attivita"]}
+        self.assertEqual(rows, {"Relazione": "in corso", "Varie": ""})
         self.assertEqual(data["proposte"][0]["testo"], "Il cliente è Impresa Verdi")
-        self.run_command("registra", "CAP", "1", "--data", "10/11/2026", "--attivita", "Sopralluogo", "--nota", "Sopralluogo sul ponte")
-        self.assertIn("Stesura della relazione; Sopralluogo sul ponte", self.run_command("giornate"))
+        self.assertIn("900 token in 1 giri", self.run_command("stato"))
+        self.run_command("registra", "CAP", "1", "--data", "ieri", "--attivita", "Sopralluogo", "--nota", "Sopralluogo sul ponte")
+        self.assertIn("Sopralluogo sul ponte; Relazione", self.run_command("giornate"))
         number = str(data["proposte"][0]["id"])
         self.assertIn("Impresa Verdi", self.run_command("proposte"))
         self.assertIn("Non c'è la proposta 999", self.run_command("conferma", "999", code=1))
@@ -1006,6 +1142,20 @@ class CommandLine(unittest.TestCase):
         data = self.dashboard()
         self.assertEqual((data["commesse"][0]["cliente"], data["proposte"]), ("Impresa Verdi", []))
         self.assertIn("Niente da confermare", self.run_command("proposte"))
+
+    def test_client_document_never_shows_file_names(self):
+        self.add_recent_work()
+        self.run_command("imposta", "tariffa", "50")
+        self.assertIn("Attività di commessa", self.run_command("rendiconto", "CAP"))
+        page = self.documents("rendiconto")[0]
+        self.assertNotIn("Rel v2", page)
+        self.assertIn("Attività di commessa", page)
+        texts = self.home / "giornate.json"
+        texts.write_text('{"2026-11-10": "Stesura della relazione"}', encoding="utf-8")
+        self.run_command("descrivi", "CAP", "--da", str(texts))
+        self.run_command("rendiconto", "CAP")
+        self.assertIn("Stesura della relazione", self.documents("rendiconto")[0])
+        self.run_command("descrivi", "CAP", code=1)
 
     def test_analysis_can_be_turned_off(self):
         self.run_command("imposta", "analisi", "no")
@@ -1015,13 +1165,16 @@ class CommandLine(unittest.TestCase):
         self.assertEqual(self.dashboard()["commesse"][0]["attivita"][0]["nome"], attribution.GENERIC)
 
     def test_the_assistant_in_use_can_answer(self):
+        self.add_recent_work()
         question = self.run_command("analisi", "--domanda")
-        self.assertIn('"segreto del cliente"', question)
+        self.assertIn("1 A 2", question)
+        self.assertIn("il cliente è l'impresa Verdi", question)
         answer = self.home / "risposta.json"
-        answer.write_text(self.fake_answer("", question[question.rindex('{"known_activities"') :]), encoding="utf-8")
-        self.assertIn("Capite 3 richieste", self.run_command("analisi", "--risposta", str(answer)))
+        answer.write_text(self.ANSWER, encoding="utf-8")
+        self.assertIn("1 attività con un nome nuovo, 1 proposte", self.run_command("analisi", "--risposta", str(answer)))
         self.assertIn("Relazione", self.run_command("attivita", "CAP"))
-        self.assertIn("Non c'è nulla da capire", self.run_command("analisi", "--domanda"))
+        self.assertIn("Niente di nuovo", self.run_command("analisi", "--domanda"))
+        self.assertIn("1 A Varie", self.run_command("analisi", "--domanda", "--tutto"))
 
     def test_activities_can_be_corrected(self):
         self.run_command("commessa", "Altra")
