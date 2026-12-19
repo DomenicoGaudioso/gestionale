@@ -113,6 +113,8 @@ svg.icon { width: 16px; height: 16px; flex: none; }
 .work .label svg { width: 18px; height: 18px; margin-top: 3px; }
 .work .label .detail, .work .label .track { grid-column: 2; }
 .work .label .detail { color: var(--soft); font-size: .9rem; }
+.people .label { grid-template-columns: minmax(0, 1fr); }
+.people .label .detail, .people .label .track { grid-column: 1; }
 .work .track { height: 5px; background: var(--track); border-radius: 3px; overflow: hidden; margin-top: 7px; }
 .work .track i { display: block; height: 100%; background: var(--accent); }
 @container (max-width: 560px) { .work .wide { display: none; } }
@@ -340,6 +342,22 @@ function activities(item) {
   return section;
 }
 
+function people(item) {
+  if (!item.persone.length) return null;
+  const paid = state.amounts && item.persone.some((row) => row.importo !== null);
+  const top = Math.max(...item.persone.map((row) => row.ore), 0.01);
+  return el("section", {}, el("h3", {}, t("People")), el("table", { class: "work people" },
+    el("thead", {}, el("tr", {}, el("th", { scope: "col" }, t("Who")), el("th", { scope: "col", class: "num wide" }, t("Week")),
+      el("th", { scope: "col", class: "num" }, t("Hours")), el("th", { scope: "col", class: "num" }, t("Share")),
+      paid ? el("th", { scope: "col", class: "num" }, t("Fee")) : "")),
+    el("tbody", {}, ...item.persone.map((row) => el("tr", {},
+      el("td", {}, el("div", { class: "label" }, el("span", {}, row.nome), row.strumenti ? el("span", { class: "detail" }, row.strumenti) : "",
+        el("span", { class: "track" }, el("i", { style: `width:${row.ore / top * 100}%` })))),
+      el("td", { class: "num wide" }, row.ore_settimana ? decimal.format(row.ore_settimana) : ""),
+      el("td", { class: "num" }, decimal.format(row.ore)), el("td", { class: "num" }, `${row.quota}%`),
+      paid ? el("td", { class: "num" }, money(row.importo)) : "")))));
+}
+
 function drawProposals() {
   const box = document.getElementById("proposals");
   box.hidden = !data.proposte.length;
@@ -432,6 +450,7 @@ function drawSheet() {
       el("dl", { class: "hours" }, ...[[t("Today"), item.ore_oggi], [t("Week"), item.ore_settimana], [t("Total"), item.ore_totali]]
         .map(([label, value]) => el("div", {}, el("dt", {}, label), el("dd", { class: "figure" }, hours(value))))),
       today && today.attivita ? el("p", { class: "caption" }, `${t("Today")}: ${today.attivita}`) : null, chart(item)),
+    people(item),
     activities(item),
     ledger(item),
     item.revisione_aperta ? el("section", {}, el("h3", {}, t("Open revision")), el("p", {}, item.revisione_aperta)) : null,
@@ -452,7 +471,7 @@ function select(name, scroll) {
 document.getElementById("studio").textContent = data.studio;
 document.getElementById("studio").hidden = !data.studio;
 const sum = (key) => data.commesse.reduce((total, item) => total + item[key], 0);
-document.getElementById("totals").textContent = t("Today {today}, week {week}", { today: hours(sum("ore_oggi")), week: hours(sum("ore_settimana")) });
+document.getElementById("totals").textContent = t("Today {today}, week {week}", { today: hours(sum("mie_oggi")), week: hours(sum("mie_settimana")) });
 document.getElementById("updated").textContent = t("Updated {when}", { when: data.aggiornato });
 const filter = document.getElementById("filter");
 filter.addEventListener("change", () => {

@@ -121,7 +121,7 @@ def day_description(project: str, day: date, items: list, store: dict, entries: 
             for name, (amount, _prompts) in item.activities.items():
                 activities[name] = activities.get(name, 0.0) + amount
         # Al cliente solo nomi scelti, mai quelli ricavati dai file.
-        allowed = set(activities) if internal else presentable(project, entries)
+        allowed = set(activities) if internal else presentable(project, entries).union(*(item.chosen for item in items))
         ordered = [name for name, _ms in sorted(activities.items(), key=lambda entry: -entry[1]) if name in allowed and name != hr.GENERIC]
         parts += [show(name) for name in ordered if not any(name.lower() in note.lower() for note in notes)]
     if internal and not any(parts):
@@ -134,24 +134,31 @@ def day_description(project: str, day: date, items: list, store: dict, entries: 
 
 
 def group_days(result: dict, store: dict, entries: dict, config: dict, internal: bool) -> list:
-    """Righe della tabella: una per giornata e tipo di attività."""
+    """Righe della tabella: una per giornata e tipo di attività. Nella scheda interna anche per persona."""
     settings = project_settings(config, result["progetto"])
-    rows = []
+    groups = OrderedDict()
     for item in result["giornate"]:
-        rounded = hr.round_hours(item.total_ms, config)
+        groups.setdefault((item.day, item.kind, item.revision, item.person if internal else ""), []).append(item)
+    rows = []
+    for items in groups.values():
+        item = items[0]
+        # Ognuno arrotonda la sua giornata, come nel calcolo del compenso.
+        rounded = sum(hr.round_hours(part.total_ms, config) for part in items)
         billable = hr.is_billable(item, settings)
         if not internal and (not billable or rounded == 0):
             continue
         rows.append(
             {
                 "data": item.day,
-                "descrizione": day_description(result["progetto"], item.day, [item], store, entries, internal),
+                # Al cliente non si dice chi ha fatto cosa.
+                "persona": item.person if internal else "",
+                "descrizione": day_description(result["progetto"], item.day, items, store, entries, internal),
                 "tipo": kind_label(item, settings),
                 "codice": item.kind,
                 "ore": rounded,
-                "misurate": item.total_ms / hr.HOUR,
-                "richieste": item.prompts,
-                "ia": item.machine_ms / hr.HOUR,
+                "misurate": sum(part.total_ms for part in items) / hr.HOUR,
+                "richieste": sum(part.prompts for part in items),
+                "ia": sum(part.machine_ms for part in items) / hr.HOUR,
                 "fatturabile": billable,
                 "a_ore": settings["criterio"] == BY_HOURS
                 or item.kind == hr.EXTRA
@@ -161,12 +168,9 @@ def group_days(result: dict, store: dict, entries: dict, config: dict, internal:
     return rows
 
 
-def tools_used(result: dict, store: dict) -> list:
-    names = set()
-    for item in result["giornate"]:
-        for session_id in item.sessions:
-            names.add(store["sessioni"][session_id]["strumento"])
-    return sorted(names)
+def tools_used(result: dict) -> list:
+    """Anche quelli dei colleghi: al cliente va detto tutto."""
+    return sorted(set().union(*(item.tools for item in result["giornate"])))
 
 
 # --- Parti della pagina -----------------------------------------------------
@@ -234,7 +238,8 @@ def hours_table(rows: list, result: dict, internal: bool) -> str:
     head += _head(t("Hours"), "num")
     page = [f"<h2>{escape(t('Days'))}</h2><table><thead><tr>{head}</tr></thead><tbody>"]
     for row in rows:
-        tag = "" if row["codice"] == hr.WORK else f'<div class="tag">{escape(row["tipo"])}</div>'
+        labels = [label for label in (row["persona"], "" if row["codice"] == hr.WORK else row["tipo"]) if label]
+        tag = f'<div class="tag">{escape(" – ".join(labels))}</div>' if labels else ""
         cells = f'<td class="day">{show_date(row["data"])}</td><td>{escape(row["descrizione"])}{tag}</td>'
         if internal:
             cells += (
@@ -278,18 +283,25 @@ def expenses_table(result: dict, config: dict, internal: bool) -> str:
 def fee_lines(result: dict, config: dict) -> list:
     """Da dove viene il compenso, prima di cassa e imposte."""
     lines = []
-    rate = euro(result["tariffa"], config)
+
+    def at_rates(key: str) -> list:
+        """Ore, tariffa e importo: di norma la tariffa è una sola, con più persone possono essere diverse."""
+        return [(number(row["ore"]), euro(row["tariffa"], config), row["importo"]) for row in result["per_tariffa"].get(key) or []]
+
     if result["criterio"] == BY_HOURS:
-        lines.append((t("Hours: {n} × {rate}", n=number(result["ore_fatturabili"]), rate=rate), result["compenso"]))
+        whole = (number(result["ore_fatturabili"]), euro(result["tariffa"], config), result["compenso"])
+        for hours, rate, amount in at_rates("ore") or [whole]:
+            lines.append((t("Hours: {n} × {rate}", n=hours, rate=rate), amount))
         if result["quota_ia_addebitata"]:
             lines.append((t("Share of software tools"), result["quota_ia_addebitata"]))
     else:
         lines.append((t("Price of the deliverables"), result["prezzo_prodotto"]))
         if result["extra_revisioni"]:
-            hours = number(result["ore_revisioni_extra"])
-            lines.append((t("Extra revisions: {n} h × {rate}", n=hours, rate=rate), result["extra_revisioni"]))
+            for hours, rate, amount in at_rates("revisioni"):
+                lines.append((t("Extra revisions: {n} h × {rate}", n=hours, rate=rate), amount))
         if result["extra_ore"]:
-            lines.append((t("Extra hours: {n} × {rate}", n=number(result["ore_extra"]), rate=rate), result["extra_ore"]))
+            for hours, rate, amount in at_rates("extra"):
+                lines.append((t("Extra hours: {n} × {rate}", n=hours, rate=rate), amount))
     if result["totale_spese"]:
         lines.append((t("Expenses"), result["totale_spese"]))
     if result.get("gia_fatturato"):
@@ -339,7 +351,7 @@ def internal_summary(result: dict, advice: dict, config: dict) -> str:
         (t("Requests to the AI"), str(result["richieste"])),
         (t("Average time per request"), per_request),
         (t("Hours left out of the invoice"), number(result["ore_escluse"])),
-        (t("AI tokens"), compact(tokens.totals(result["giornate"])["token"])),
+        (t("AI tokens"), compact(tokens.totals([item for item in result["giornate"] if not item.person])["token"])),
         (t("Share of AI subscriptions"), amount(result["quota_ia"])),
         (t("Computer use"), f"{number(result['ore_pc'], 1)} h"),
         (t("Computer: wear and electricity"), amount(result["costo_pc"])),
@@ -352,6 +364,14 @@ def internal_summary(result: dict, advice: dict, config: dict) -> str:
         for item in hr.activity_totals(result["giornate"], result["progetto"])
     ]
     page += bullet_section(t("Hours per activity"), activities)
+    persons = {}
+    for item in result["giornate"]:
+        record = persons.setdefault(item.person or config["persona"] or t("You"), [0.0, set()])
+        record[0] += item.total_ms / hr.HOUR
+        record[1] |= item.tools
+    if len(persons) > 1:
+        rows = [f"{name}: {number(hours)} h" + (f" ({', '.join(sorted(used))})" if used else "") for name, (hours, used) in sorted(persons.items())]
+        page += bullet_section(t("People"), rows)
     reasons = [f"{item['nome']}: {item['motivo']}" for item in advice["valutazione"]["consegne"] if item["motivo"]]
     return page + bullet_section(t("Reasons for the price"), reasons + adjustments)
 
@@ -420,7 +440,7 @@ def build_html(result: dict, advice: dict, store: dict, entries: dict, config: d
         page.append(expenses_table(result, config, internal))
 
     notes = []
-    tools = tools_used(result, store)
+    tools = tools_used(result)
     if config["nota_ia"] and not internal:
         text = t("Artificial intelligence systems are used for instrumental and supporting tasks.")
         notes.append(f"{text[:-1]} ({', '.join(tools)})." if tools else text)

@@ -1,3 +1,3 @@
 """Motore del gestionale: solo libreria standard, nessuna connessione di rete."""
 
-__version__ = "0.8.0"
+__version__ = "0.9.0"

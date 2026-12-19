@@ -2,6 +2,18 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com) and versions follow [Semantic Versioning](https://semver.org).
 
+## [0.9.0] - 2026-12-19
+
+### Added
+- Jobs with more than one person, each with their own AI tool: `set person`, `set shared_folder` and `job NAME --shared yes` on each computer, then `team` shows who did what, hours, share and fee of each.
+- The planned hours, the review and the warnings of a shared job count everyone's work. Only whoever holds the quote invoices it all (`job NAME --lead yes|no`).
+- A rate for each person: `job NAME --person NAME --rate N`. Documents show one line per rate, without names.
+- `team JOB --export FILE` and `import FILE` for those without a shared folder, `log --person` for those who do not use Gestionale.
+- People in the dashboard and in the internal sheet. Deliveries reported by a colleague become proposals to confirm.
+
+### Changed
+- The line about the use of AI in documents also lists the tools of your colleagues.
+
 ## [0.8.0] - 2026-12-19
 
 ### Added
@@ -84,6 +96,7 @@ First public release.
 - Automatic analysis with proposals to confirm, daily greeting, periodic job run by the system.
 - Logs of GitHub Copilot CLI, Qwen Code, Kimi Code and OpenCode, besides Claude Code, Codex and Gemini CLI.
 
+[0.9.0]: https://github.com/DomenicoGaudioso/gestionale/releases/tag/v0.9.0
 [0.8.0]: https://github.com/DomenicoGaudioso/gestionale/releases/tag/v0.8.0
 [0.7.1]: https://github.com/DomenicoGaudioso/gestionale/releases/tag/v0.7.1
 [0.7.0]: https://github.com/DomenicoGaudioso/gestionale/releases/tag/v0.7.0

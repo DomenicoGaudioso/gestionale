@@ -19,6 +19,9 @@ DEFAULT_CONFIG = {
     "recapiti": "",
     "logo": "",
     "colore": "#0f5c6e",
+    # Lavoro in gruppo: come ti vedono i colleghi, e la cartella che avete in comune.
+    "persona": "",
+    "cartella_comune": "",
     "criterio": "ore",
     "tariffa": 0.0,
     "valuta": "€",
@@ -70,10 +73,17 @@ DEFAULT_PROJECT = {
     "recapiti": None,
     "logo": None,
     "lingua": None,
+    # Vero, oppure il nome con cui la commessa è nota agli altri.
+    "condivisa": None,
+    "cartella_comune": None,
+    # Il preventivo è tuo? Vuoto: lo è se qui ci sono prezzo, ore previste o consegne con un valore.
+    "capofila": None,
+    # Tariffa delle singole persone, se diversa da quella della commessa: {nome: importo}
+    "tariffe": {},
 }
 
 # Valori della commessa che, se mancano, si prendono dalle impostazioni generali.
-INHERITED = ("criterio", "tariffa", "ritenuta", "studio", "recapiti", "logo", "lingua")
+INHERITED = ("criterio", "tariffa", "ritenuta", "studio", "recapiti", "logo", "lingua", "cartella_comune")
 
 DEFAULT_ENTRIES = {
     "prossimo_id": 1,

@@ -86,6 +86,9 @@ Con il criterio `ore` il rendiconto parte dal giorno dopo l'ultima fattura e acc
 | `pc [C] [periodo] [--json]` | ore d'uso del computer, usura ed energia per commessa |
 | `token [C] [periodo] [--ore N] [--json]` | token, parte del tuo uso dell'IA e del limite settimanale per commessa; con una commessa anche le attività e quanto serve per finire; `--ore N` prevede un lavoro nuovo |
 | `token --usato PERCENTUALE --riparte DATA [--strumento NOME]` | salva la percentuale del limite settimanale mostrata da uno strumento; con l'ora: `2026-12-23T10:00` |
+| `gruppo [C] [--json]` | chi ha lavorato a ogni commessa condivisa, con ore, quota e compenso; con una commessa anche le attività di ognuno |
+| `gruppo C --esporta FILE` | scrive le tue ore sulla commessa in un file, per chi non ha la cartella comune: lo aggiunge con `importa FILE` |
+| `gruppo C --togli PERSONA` | toglie ciò che un collega ha mandato come file |
 | `giornate [--commessa C] [periodo]` | ore giorno per giorno, con l'attività |
 | `sessioni [--commessa C] [--senza-commessa] [periodo]` | sessioni raccolte, con il codice |
 | `voci [--commessa C]` | ore, spese, revisioni, fatture e incassi inseriti a mano, con il numero |
@@ -96,7 +99,7 @@ Con il criterio `ore` il rendiconto parte dal giorno dopo l'ultima fattura e acc
 | Comando | Effetto |
 |---|---|
 | `aggiorna` | raccoglie le sessioni nuove |
-| `registra C ORE [--data D] [--attivita A] [--nota T] [--tipo TIPO] [--pc]` | ore svolte senza IA; `--pc` se il computer era in uso |
+| `registra C ORE [--data D] [--attivita A] [--nota T] [--tipo TIPO] [--persona P] [--pc]` | ore svolte senza IA; `--persona` per un collega che non usa il gestionale, `--pc` se il computer era in uso |
 | `spesa C IMPORTO DESCRIZIONE [--data D] [--non-addebitare]` | spesa di commessa |
 | `assegna CODICE... [--commessa C] [--attivita A] [--tipo TIPO]` | sposta sessioni intere, o ne cambia attività e tipo |
 | `revisione C [--nota T] [--data D]` | apre un giro di revisione |
@@ -104,7 +107,7 @@ Con il criterio `ore` il rendiconto parte dal giorno dopo l'ultima fattura e acc
 | `descrivi C DATA "TESTO"` | testo della giornata; senza testo lo toglie |
 | `descrivi C --da FILE` | più giornate insieme, da un JSON `{"2026-12-01": "testo"}` |
 | `elimina NUMERO` | toglie una voce inserita a mano |
-| `importa FILE` | chat esportate da claude.ai o ChatGPT (`conversations.json` o `.zip`) |
+| `importa FILE` | chat esportate da claude.ai o ChatGPT (`conversations.json` o `.zip`), oppure le ore mandate da un collega |
 | `attiva [--ogni ORE]` / `attiva --togli` | raccolta e cruscotto periodici a cura del sistema, anche a strumenti chiusi |
 | `automatico` | chiamato dagli hook del plugin: saluta e avvia il giro in sottofondo |
 | `lavora` | il giro in sottofondo: raccolta, cruscotto, analisi se serve |
@@ -140,6 +143,10 @@ Tipi: `lavoro`, `revisione`, `extra` (fuori dalle consegne), `correzione` e `non
 | `--ritenuta no` | il cliente non trattiene la ritenuta d'acconto |
 | `--cartella PERCORSO` | le sessioni aperte lì dentro vanno su questa commessa; si può ripetere |
 | `--parola TESTO` | lo stesso per le chat con quella parola nel titolo; si può ripetere |
+| `--condivisa sì\|no\|NOME` | mette in comune le ore con i colleghi; con un nome se loro chiamano la commessa in un altro modo |
+| `--persona NOME --tariffa N` | tariffa di una persona su questa commessa |
+| `--capofila sì\|no` | chi tiene il preventivo di una commessa condivisa; se non è indicato, chi ne ha scritto prezzo, ore previste o valore delle consegne |
+| `--cartella-comune PERCORSO` | cartella per i colleghi di questa sola commessa |
 | `--logo FILE`, `--studio TESTO`, `--recapiti TESTO` | intestazione diversa da quella generale |
 | `--elimina` | toglie le impostazioni, non le ore |
 
@@ -154,6 +161,8 @@ Tipi: `lavoro`, `revisione`, `extra` (fuori dalle consegne), `correzione` e `non
 | `recapiti` | | indirizzo, email, partita IVA: righe separate da `\|` |
 | `logo` | | file PNG, JPG, SVG, WebP o GIF fino a 2 MB; `no` per toglierlo |
 | `colore` | #0f5c6e | colore di titoli e cruscotto, scurito o schiarito se serve per leggerlo |
+| `persona` | | il tuo nome, come lo vedono i colleghi nelle commesse condivise |
+| `cartella_comune` | | cartella che avete già in comune (OneDrive, Dropbox, Google Drive, disco di rete); `no` per toglierla |
 | `criterio` | ore | criterio delle commesse nuove |
 | `tariffa` | 0 | €/ora |
 | `abbonamenti_mensili` | 0 | costo totale al mese degli strumenti IA |

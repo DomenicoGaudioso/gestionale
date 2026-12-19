@@ -33,6 +33,7 @@ from core import (  # noqa: E402
     pricing,
     product,
     storage,
+    team,
     tokens,
 )
 from core import hours as hr  # noqa: E402
@@ -1751,6 +1752,277 @@ class CommandLine(unittest.TestCase):
         self.assertEqual(gestionale.parse_hours("3h"), 3)
         self.assertEqual(gestionale.parse_number("1.234,56"), 1234.56)
         self.assertEqual(gestionale.parse_day("ieri"), date.today() - timedelta(days=1))
+
+
+class Team(unittest.TestCase):
+    """Due persone sulla stessa commessa, ognuna con il suo computer e il suo strumento."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.home = Path(self.temporary.name)
+        self.saved = dict(os.environ)
+        self.common = self.home / "Comune"
+        self.common.mkdir()
+        os.environ.pop("CLAUDE_CODE_REMOTE", None)
+        os.environ.pop(analysis.GUARD, None)
+        os.environ.pop(analysis.CLAUDE_PATH, None)
+        reading = mock.patch.object(gestionale.limits, "refresh")
+        reading.start()
+        self.addCleanup(reading.stop)
+        self.work("anna", "Claude Code", "/lavori/Ponte Rossi", "relazione/a.docx", day=10, requests=12)
+        self.work("anna", "Claude Code", "/lavori/Ponte Rossi", "tavole/a.dxf", day=11, requests=6)
+        self.work("luca", "Codex", "/home/luca/ponte-rossi", "tavole/b.dxf", day=10, requests=18)
+
+    def tearDown(self):
+        os.environ.clear()
+        os.environ.update(self.saved)
+        i18n.use("it")
+        self.temporary.cleanup()
+
+    def work(self, person, tool, folder, file, day, requests):
+        """Una richiesta ogni dieci minuti: sei fanno un'ora, più i due minuti di margine all'inizio e alla fine."""
+        lines = []
+        for index in range(requests):
+            hour, minute = divmod(index * 10, 60)
+            asked, done = iso(9 + hour, minute, day=day), iso(9 + hour, minute + 9, day=day)
+            if tool == "Codex":
+                lines.append({"type": "event_msg", "timestamp": asked, "payload": {"type": "user_message", "message": f"segreto {index}"}})
+                lines.append({"type": "event_msg", "timestamp": done, "payload": {"type": "patch_apply_end", "changes": {f"{folder}/{file}": {}}}})
+            else:
+                call = {"type": "tool_use", "name": "Edit", "input": {"file_path": f"{folder}/{file}"}}
+                usage = {"output_tokens": 100}
+                lines.append({"type": "user", "timestamp": asked, "cwd": folder, "message": {"role": "user", "content": f"segreto {index}"}})
+                lines.append({"type": "assistant", "timestamp": done, "cwd": folder, "message": {"id": f"{day}-{index}", "content": [call], "usage": usage}})
+        if tool == "Codex":
+            path = self.home / person / ".codex" / "sessions" / f"rollout-{day}.jsonl"
+            lines.insert(0, {"type": "session_meta", "timestamp": iso(9, day=day), "payload": {"id": f"c{day}", "cwd": folder}})
+        else:
+            path = self.home / person / ".claude" / "projects" / "p" / f"s{day}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(map(json.dumps, lines)), encoding="utf-8")
+
+    def run_as(self, person, *arguments, code=0):
+        home = self.home / person
+        os.environ.update(
+            {
+                "HOME": str(home),
+                "USERPROFILE": str(home),
+                "GESTIONALE_HOME": str(home / "dati"),
+                "CLAUDE_CONFIG_DIR": str(home / ".claude"),
+                "CODEX_HOME": str(home / ".codex"),
+            }
+        )
+        output = io.StringIO()
+        errors = io.StringIO()
+        with redirect_stdout(output), redirect_stderr(errors):
+            result = gestionale.main(list(arguments))
+        self.assertEqual(result, code, errors.getvalue())
+        return output.getvalue() + errors.getvalue()
+
+    def share(self):
+        self.run_as("anna", "imposta", "arrotonda_min", "0")
+        self.run_as("anna", "imposta", "tariffa", "60")
+        self.run_as("anna", "commessa", "Ponte Rossi", "--prezzo", "4000", "--ore-previste", "8")
+        self.run_as("anna", "consegna", "Ponte Rossi", "Relazione", "--prezzo", "3000")
+        self.run_as("anna", "consegna", "Ponte Rossi", "Tavole", "--prezzo", "1000")
+        for person, project in (("anna", "Ponte Rossi"), ("luca", "ponte-rossi")):
+            self.run_as(person, "aggiorna")
+            self.run_as(person, "imposta", "persona", person.capitalize())
+            self.run_as(person, "imposta", "cartella_comune", str(self.common))
+            self.run_as(person, "commessa", project, "--condivisa", "sì")
+
+    def people(self, person="anna", project="ponte"):
+        return {row["persona"]: row for row in json.loads(self.run_as(person, "gruppo", project, "--json"))["commesse"][0]["persone"]}
+
+    def test_one_quote_for_two_people(self):
+        self.share()
+        found = self.people()
+        self.assertEqual({name: row["strumenti"] for name, row in found.items()}, {"Anna": ["Claude Code"], "Luca": ["Codex"]})
+        anna, luca = found["Anna"], found["Luca"]
+        self.assertAlmostEqual(anna["ore"] + luca["ore"], 6.15, places=1)
+        # La relazione l'ha fatta Anna; le tavole si dividono secondo le ore che ognuno ci ha messo.
+        drawings = {row["nome"]: row["ore"] for row in anna["attivita"]}["Tavole"]
+        expected = 3000 + 1000 * drawings / (drawings + luca["ore"])
+        self.assertAlmostEqual(anna["importo"], expected, places=0)
+        self.assertAlmostEqual(anna["importo"] + luca["importo"], 4000, places=2)
+        review = json.loads(self.run_as("anna", "consuntivo", "ponte", "--json"))[0]
+        self.assertAlmostEqual(review["ore_usate"], anna["ore"] + luca["ore"], places=3)
+        self.assertIn("Luca", self.run_as("anna", "giornate"))
+
+    def test_only_totals_are_shared(self):
+        self.share()
+        self.run_as("luca", "commessa", "ponte-rossi", "--cliente", "Impresa Verdi", "--tariffa", "77")
+        self.run_as("luca", "registra", "ponte-rossi", "1", "--nota", "telefonata riservata")
+        files = list(self.common.rglob("*"))
+        self.assertEqual(len([path for path in files if path.is_file()]), 2)
+        self.assertEqual(len([path for path in files if path.is_dir()]), 1)  # nomi diversi, stessa commessa
+        for path in files:
+            if path.is_file():
+                text = path.read_text(encoding="utf-8")
+                for private in ("segreto", "riservata", "Verdi", "4000", "77", ".dxf", "/lavori", "/home"):
+                    self.assertNotIn(private, text)
+
+    def test_who_does_not_hold_the_quote_invoices_only_his_hours(self):
+        self.share()
+        self.run_as("luca", "imposta", "tariffa", "40")
+        self.run_as("luca", "imposta", "arrotonda_min", "0")
+        result = json.loads(self.run_as("luca", "riepilogo", "--json"))["progetti"][0]
+        own = self.people("luca")["Luca"]
+        self.assertAlmostEqual(result["ore_fatturabili"], own["ore"], places=1)
+        self.assertGreater(result["ore_misurate"], own["ore"] + 2)
+        self.assertEqual(own["importo"], None)
+        self.assertIn("Il preventivo lo tiene Anna", self.run_as("luca", "gruppo"))
+        review = json.loads(self.run_as("luca", "consuntivo", "--json"))[0]
+        self.assertEqual(review["ore_previste"], 8)  # le ore previste valgono per tutti
+        self.run_as("luca", "commessa", "ponte-rossi", "--capofila", "sì")
+        result = json.loads(self.run_as("luca", "riepilogo", "--json"))["progetti"][0]
+        self.assertGreater(result["ore_fatturabili"], own["ore"] + 2)
+
+    def test_rate_of_each_person(self):
+        self.share()
+        self.run_as("anna", "commessa", "Ponte Rossi", "--criterio", "ore", "--persona", "luca", "--tariffa", "30")
+        found = self.people()
+        anna, luca = found["Anna"], found["Luca"]
+        self.assertAlmostEqual(anna["importo"], round(anna["ore_fatturabili"], 2) * 60, delta=1)
+        self.assertAlmostEqual(luca["importo"], round(luca["ore_fatturabili"], 2) * 30, delta=1)
+        self.run_as("anna", "rendiconto", "Ponte Rossi")
+        page = next((self.home / "anna" / "dati" / "documenti").glob("rendiconto*.html")).read_text(encoding="utf-8")
+        self.assertIn("× 60,00 €", page)
+        self.assertIn("× 30,00 €", page)
+        self.assertNotIn("Luca", page)  # al cliente non si dice chi ha fatto cosa
+        self.run_as("anna", "imposta", "nota_ia", "sì")
+        self.run_as("anna", "rendiconto", "Ponte Rossi")
+        page = next((self.home / "anna" / "dati" / "documenti").glob("rendiconto*.html")).read_text(encoding="utf-8")
+        self.assertIn("Claude Code, Codex", page)  # ma con quali strumenti sì
+        self.run_as("anna", "rendiconto", "Ponte Rossi", "--interno")
+        page = next((self.home / "anna" / "dati" / "documenti").glob("scheda*.html")).read_text(encoding="utf-8")
+        self.assertIn("Luca", page)
+        self.run_as("anna", "commessa", "Ponte Rossi", "--persona", "Luca", code=1)
+
+    def test_revisions_of_the_job_apply_to_everyone(self):
+        self.share()
+        self.run_as("anna", "commessa", "Ponte Rossi", "--revisioni-incluse", "0")
+        self.run_as("anna", "revisione", "Ponte Rossi", "--data", "10/11/2026")
+        self.run_as("anna", "revisione", "Ponte Rossi", "--chiudi", "--data", "10/11/2026")
+        result = json.loads(self.run_as("anna", "riepilogo", "--json"))["progetti"][0]
+        kinds = {(item["data"], item.get("persona", ""), item["tipo"]) for item in result["giornate"]}
+        self.assertIn(("2026-11-10", "Luca", "revisione"), kinds)
+        self.assertIn(("2026-11-11", "", "lavoro"), kinds)
+
+    def test_colleague_without_the_program(self):
+        self.run_as("anna", "aggiorna")
+        self.run_as("anna", "registra", "Ponte Rossi", "2", "--persona", "Marta", "--attivita", "Computo", "--data", "10/11/2026")
+        found = self.people()
+        self.assertEqual((found["Marta"]["ore"], found["Marta"]["strumenti"]), (2.0, []))
+        self.assertIn("Marta", self.run_as("anna", "voci"))
+        self.assertNotIn("Marta", self.run_as("anna", "pc"))
+
+    def test_own_costs_stay_out_of_the_work_of_others(self):
+        self.share()
+        self.run_as("anna", "imposta", "pc_prezzo", "1800")
+        self.run_as("anna", "imposta", "abbonamenti_mensili", "100")
+        anna = self.people()["Anna"]
+        computer = json.loads(self.run_as("anna", "pc", "--json"))["progetti"]
+        self.assertAlmostEqual(computer[0]["ore_pc"], anna["ore"], places=2)
+        self.assertEqual([item["progetto"] for item in json.loads(self.run_as("anna", "token", "--json"))["progetti"]], ["Ponte Rossi"])
+        self.assertEqual(json.loads(self.run_as("anna", "riepilogo", "--json"))["progetti"][0]["quota_ia"], 100.0)
+
+    def test_delivery_by_a_colleague_waits_for_confirmation(self):
+        self.share()
+        self.run_as("luca", "consegna", "ponte-rossi", "Tavole", "--stato", "consegnata", "--data", "11/11/2026")
+        self.run_as("anna", "aggiorna")
+        self.run_as("anna", "aggiorna")
+        waiting = json.loads(self.run_as("anna", "proposte", "--json"))
+        self.assertEqual(len(waiting), 1)
+        self.assertIn("Segnalata da Luca", self.run_as("anna", "proposte"))
+        self.run_as("anna", "conferma", "tutte")
+        self.run_as("luca", "aggiorna")
+        self.assertIn("Niente da confermare", self.run_as("luca", "proposte"))
+
+    def test_shared_folder_out_of_reach(self):
+        self.share()
+        before = self.people()
+        self.common.rename(self.home / "Spenta")
+        self.assertEqual(self.people(), before)
+        self.assertIn("non si raggiunge", self.run_as("anna", "gruppo"))
+        self.assertFalse(self.common.exists())  # mai ricreata: non sarebbe in comune con nessuno
+        (self.home / "Spenta").rename(self.common)
+        self.assertNotIn("non si raggiunge", self.run_as("anna", "gruppo"))
+
+    def test_half_copied_file_keeps_the_previous_one(self):
+        self.share()
+        before = self.people()
+        path = next(self.common.rglob("Luca-*.json"))
+        complete = path.read_text(encoding="utf-8")
+        path.write_text(complete[:200], encoding="utf-8")
+        self.assertEqual(self.people(), before)
+        path.unlink()
+        self.assertEqual(list(self.people()), ["Anna"])
+
+    def test_stop_sharing(self):
+        self.share()
+        self.run_as("luca", "commessa", "ponte-rossi", "--condivisa", "no")
+        self.assertEqual([path.name.split("-")[0] for path in self.common.rglob("*.json")], ["Anna"])
+        self.assertEqual(list(self.people()), ["Anna"])
+
+    def test_by_file_instead_of_the_folder(self):
+        self.run_as("anna", "aggiorna")
+        self.run_as("luca", "aggiorna")
+        self.assertIn("chi sei", self.run_as("luca", "gruppo", "ponte", "--esporta", str(self.home), code=1))
+        self.run_as("luca", "imposta", "persona", "Luca")
+        self.run_as("luca", "gruppo", "ponte", "--esporta", str(self.home))
+        file = str(next(self.home.glob("*.gestionale.json")))
+        self.assertIn("Luca su Ponte Rossi", self.run_as("anna", "importa", file))
+        self.run_as("anna", "importa", file)
+        self.assertAlmostEqual(self.people()["Luca"]["ore"], self.people("luca")["Luca"]["ore"], places=3)
+        self.assertIn("le tue ore ci sono già", self.run_as("luca", "importa", file, code=1))
+        self.run_as("anna", "gruppo", "ponte", "--togli", "luca")
+        self.assertNotIn("Luca", self.people())
+        self.run_as("anna", "gruppo", "ponte", "--togli", "luca", code=1)
+
+    def test_sharing_needs_a_name_and_a_folder(self):
+        self.run_as("luca", "aggiorna")
+        text = self.run_as("luca", "commessa", "ponte-rossi", "--condivisa", "sì", code=1)
+        self.assertIn("imposta persona", text)
+        self.assertIn("imposta cartella_comune", text)
+        self.run_as("luca", "imposta", "cartella_comune", str(self.home / "manca"), code=1)
+        self.assertIn("imposta persona", self.run_as("luca", "gruppo"))
+
+    def test_different_names_are_linked(self):
+        self.share()
+        self.run_as("luca", "commessa", "ponte-rossi", "--condivisa", "Viadotto A1")
+        names = [item["commessa"] for item in json.loads(self.run_as("anna", "gruppo", "--json"))["commesse"]]
+        self.assertEqual(names, ["Ponte Rossi"])
+        self.assertNotIn("Luca", self.people())
+        self.run_as("anna", "commessa", "Ponte Rossi", "--condivisa", "viadotto a1")
+        self.assertIn("Luca", self.people())
+
+    def test_files_from_others_are_not_trusted(self):
+        good = {"programma": "gestionale", "formato": 1, "persona": "Luca", "computer": "abc", "commessa": "CAP", "aggiornato": "2026-11-10"}
+        day = {"data": "2026-11-10", "tipo": "lavoro", "ore": 3, "attivita": [{"nome": "x" * 500, "ore": 3, "token": {"Codex": [1, 2, 3], "y": "no"}}]}
+        rows = [day, {**day, "ore": 1e9}, {**day, "data": "ieri"}, {**day, "tipo": "altro"}, "testo", {**day, "ore": "tre", "attivita": 5}]
+        found = team.clean({**good, "giornate": rows, "consegnate": "no", "regole": 3})
+        self.assertEqual([row["ore"] for row in found["giornate"]], [3.0, 0.0, 0.0])
+        self.assertEqual(len(found["giornate"][0]["attivita"][0]["nome"]), 60)
+        self.assertEqual(found["giornate"][0]["attivita"][0]["token"], {"Codex": [1, 2, 3]})
+        for wrong in (None, [], {}, {**good, "formato": 9}, {**good, "persona": ""}, {**good, "aggiornato": "x"}):
+            self.assertIsNone(team.clean(wrong))
+
+    def test_warns_when_breaks_are_counted_differently(self):
+        self.share()
+        self.run_as("luca", "imposta", "pausa_max_min", "40")
+        self.assertIn("Luca conta le pause in un altro modo", self.run_as("anna", "gruppo"))
+
+    def test_people_in_the_dashboard(self):
+        self.share()
+        self.run_as("anna", "cruscotto")
+        page = (self.home / "anna" / "dati" / "cruscotto.html").read_text(encoding="utf-8")
+        data = json.loads(re.search(r'<script[^>]*id="data"[^>]*>(.*?)</script>', page, re.S).group(1)) if 'id="data"' in page else None
+        self.assertIn("Luca", page)
+        if data:
+            job = data["commesse"][0]
+            self.assertEqual(len(job["persone"]), 2)
+            self.assertLess(job["mie_settimana"], job["ore_totali"])
 
 
 class Languages(unittest.TestCase):

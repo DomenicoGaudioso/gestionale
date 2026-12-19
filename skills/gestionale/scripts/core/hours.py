@@ -46,6 +46,11 @@ class Day:
     activities: dict = field(default_factory=dict)
     # Token per strumento e attività: {(strumento, attività): [nuovi, riletti, scritti]}
     tokens: dict = field(default_factory=dict)
+    tools: set = field(default_factory=set)
+    # Vuota per il proprio lavoro, il nome per quello di un collega.
+    person: str = ""
+    # Nomi di attività scelti dal collega: si possono mostrare al cliente.
+    chosen: set = field(default_factory=set)
 
     def add_activity(self, name: str, ms: float = 0.0, prompts: int = 0) -> None:
         record = self.activities.setdefault(name, [0.0, 0])
@@ -179,10 +184,10 @@ def build_days(store: dict, entries: dict, config: dict) -> list:
     watch = config["presidio_max_min"] * MINUTE
     seen = set()
 
-    def get(day: date, key: tuple) -> Day:
-        identity = (day, *key)
+    def get(day: date, key: tuple, person: str = "") -> Day:
+        identity = (day, *key, person)
         if identity not in days:
-            days[identity] = Day(day, key[0], key[1], key[2])
+            days[identity] = Day(day, key[0], key[1], key[2], person=person)
         return days[identity]
 
     ordered = sorted(store["sessioni"].items(), key=lambda item: len(item[1]["turni"]), reverse=True)
@@ -208,6 +213,7 @@ def build_days(store: dict, entries: dict, config: dict) -> list:
                 computer[tuple(key)].append([start, start + active])
             record = get(local_day(start), tuple(key))
             record.sessions.add(session_id)
+            record.tools.add(session["strumento"])
             record.prompts += 1 if human else 0
             record.machine_ms += max(0, active - watch) if human else active
             record.add_activity(activity, prompts=1 if human else 0)
@@ -226,7 +232,7 @@ def build_days(store: dict, entries: dict, config: dict) -> list:
 
     for entry in entries["ore"]:
         day = date.fromisoformat(entry["data"])
-        record = get(day, (entry["progetto"], entry["tipo"], entry.get("revisione") or 0))
+        record = get(day, (entry["progetto"], entry["tipo"], entry.get("revisione") or 0), entry.get("persona") or "")
         record.manual_ms += entry["ore"] * HOUR
         if entry.get("pc"):
             record.pc_ms += entry["ore"] * HOUR
@@ -234,7 +240,7 @@ def build_days(store: dict, entries: dict, config: dict) -> list:
         if entry.get("nota"):
             record.notes.append(entry["nota"])
 
-    return sorted(days.values(), key=lambda item: (item.day, item.project.lower(), item.kind, item.revision))
+    return sorted(days.values(), key=lambda item: (item.day, item.project.lower(), item.kind, item.revision, item.person))
 
 
 def session_hours(session: dict, config: dict) -> float:
@@ -281,5 +287,8 @@ def round_hours(ms: float, config: dict) -> float:
 
 def is_billable(item: Day, settings: dict) -> bool:
     if settings["interno"]:
+        return False
+    if item.person and settings.get("preventivo_di"):
+        # Il preventivo lo tiene un collega: le ore degli altri le fattura lui.
         return False
     return item.kind in (WORK, REVISION, EXTRA)

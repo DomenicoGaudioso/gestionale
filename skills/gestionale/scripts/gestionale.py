@@ -37,6 +37,7 @@ from core import (  # noqa: E402
     product,
     report,
     storage,
+    team,
     tokens,
 )
 from core import hours as hr  # noqa: E402
@@ -138,6 +139,7 @@ def print_json(content) -> None:
         if isinstance(value, hr.Day):
             return {
                 "data": value.day,
+                **({"persona": value.person} if value.person else {}),
                 "tipo": value.kind,
                 "revisione": value.revision,
                 "ore": round(value.total_ms / hr.HOUR, 4),
@@ -168,6 +170,18 @@ class Workspace:
             self.store = storage.load_sessions()
         self.entries = storage.load_entries()
         self.days = hr.build_days(self.store, self.entries, self.config)
+        # Il proprio lavoro, senza le ore dei colleghi: conta per computer, abbonamenti e saluto.
+        self.own = [item for item in self.days if not item.person]
+        if refresh:
+            team.gather(self.config)
+        self.received = team.contributions()
+        # Ciò che si scrive per gli altri parte dalle proprie impostazioni, non da quelle prese da loro.
+        self.mine = json.loads(json.dumps(self.config))
+        if self.received:
+            known = self.projects()
+            team.borrow_plans(self.received, self.entries, self.config, known)
+            self.days += team.days_of(self.received, self.entries, self.config, known)
+            self.days.sort(key=lambda item: (item.day, item.project.lower(), item.kind, item.revision, item.person))
 
     def projects(self) -> list:
         names = set(self.config["progetti"])
@@ -191,7 +205,16 @@ class Workspace:
         known = ", ".join(names) or t("(none)")
         raise GestionaleError(t("I do not know the job \"{text}\". Existing jobs: {list}.", text=text, list=known))
 
+    def propose_deliveries(self) -> None:
+        """Le consegne segnalate dai colleghi aspettano una conferma, come le altre proposte."""
+        if any(content["consegnate"] for content in self.received):
+            draft = json.loads(json.dumps(self.entries))
+            if team.propose(self.received, draft, self.config, self.projects()):
+                change_entries(lambda entries: team.propose(self.received, entries, self.config, self.projects()))
+                self.entries = storage.load_entries()
+
     def write_dashboard(self, target: Path | None = None) -> Path:
+        team.publish(self.own, self.entries, self.mine)
         return dashboard.write(self.projects(), self.days, self.store, self.entries, self.config, target)
 
 
@@ -220,6 +243,7 @@ def command_aggiorna(options) -> None:
         command_lavora(options)
         return
     workspace = Workspace()
+    workspace.propose_deliveries()
     outcome = workspace.outcome
     print(t("Logs read: {count} new or changed.", count=outcome['letti']))
     for tool, count in outcome["strumenti"].items():
@@ -235,6 +259,7 @@ def command_lavora(_options) -> None:
     try:
         workspace = Workspace()
         limits.refresh(workspace.store, workspace.config, limits.IN_BACKGROUND)
+        workspace.propose_deliveries()
         workspace.write_dashboard()
         if workspace.config["analisi"]:
             outcome = analysis.run(workspace.store, workspace.entries, workspace.config)
@@ -260,7 +285,7 @@ def command_automatico(_options) -> None:
         workspace = Workspace(refresh=False)
         names = workspace.projects()
         alerts = dashboard.alerts_of(names, workspace.days, workspace.store, workspace.entries, workspace.config)
-        return automation.greeting(workspace.days, workspace.entries, workspace.config, alerts)
+        return automation.greeting(workspace.own, workspace.entries, workspace.config, alerts)
 
     try:
         answer = automation.on_event(payload if isinstance(payload, dict) else {}, make_greeting)
@@ -318,6 +343,8 @@ def _show_setting(value) -> str:
         return t("yes") if value else t("no")
     if isinstance(value, float):
         return i18n.quantity(value)
+    if isinstance(value, dict):
+        return ", ".join(f"{name} {i18n.quantity(amount)}" for name, amount in value.items()) or "—"
     return terms.show(str(value)) if value not in ("", None) else "—"
 
 
@@ -333,6 +360,16 @@ def parse_bool(text: str) -> bool:
     if value is None:
         raise GestionaleError(t("Invalid value: {text} (use yes or no).", text=text))
     return value
+
+
+def _shared_folder(text: str) -> str:
+    """La cartella deve esserci già: crearla qui vorrebbe dire non averla in comune con nessuno."""
+    if i18n.is_word("no", text):
+        return ""
+    folder = Path(text.strip()).expanduser()
+    if not folder.is_dir():
+        raise GestionaleError(t("The folder {path} cannot be found. It must be one you already share: OneDrive, Dropbox, Google Drive, a network drive.", path=text))
+    return str(folder.resolve())
 
 
 def command_imposta(options) -> None:
@@ -356,6 +393,10 @@ def command_imposta(options) -> None:
         value = "" if i18n.is_word("no", options.valore) else branding.save_logo(options.valore, "generale")
     elif key == "colore":
         value = branding.parse_color(options.valore)
+    elif key == "persona":
+        value = " ".join(options.valore.split())[:40]
+    elif key == "cartella_comune":
+        value = _shared_folder(options.valore)
     else:
         value = options.valore.strip()
         if key in CHOICES:
@@ -405,12 +446,24 @@ def command_commessa(options) -> None:
             print(t("Settings of {name} removed. The hours stay in the register.", name=name))
             return
         settings = config["progetti"].setdefault(name, {})
+        if options.persona:
+            if options.tariffa is None:
+                raise GestionaleError(t("Also give the rate of {person}: {command}.", person=options.persona, command=terms.command('commessa NOME --persona "NOME" --tariffa N')))
+            rates = settings.setdefault("tariffe", {})
+            known = next((person for person in rates if team.same_person(person, options.persona)), " ".join(options.persona.split()))
+            rates[known] = options.tariffa
+        if options.cartella_comune is not None:
+            settings["cartella_comune"] = _shared_folder(options.cartella_comune) or None
+        if options.condivisa is not None:
+            _share(settings, options.condivisa, config)
+        if options.capofila is not None:
+            settings["capofila"] = parse_bool(options.capofila)
         simple = {
             "cliente": options.cliente,
             "stato": options.stato,
             "scadenza": options.scadenza.isoformat() if options.scadenza else None,
             "criterio": options.criterio,
-            "tariffa": options.tariffa,
+            "tariffa": None if options.persona else options.tariffa,
             "prezzo": options.prezzo,
             "ore_previste": options.ore_previste,
             "revisioni_incluse": options.revisioni_incluse,
@@ -452,6 +505,22 @@ def command_commessa(options) -> None:
         print(f"  {label} = {_show_setting(value)}")
     if switched:
         print("\n" + t("With an agreed price the pricing basis becomes \"product\". To add the extra hours: {command}.", command=terms.command("commessa NOME --criterio entrambi") if terms.italian() else "`job NAME --basis both`"))
+
+
+def _share(settings: dict, text: str, config: dict) -> None:
+    """Condivide la commessa con i colleghi, con il suo nome o con quello che le danno loro."""
+    answer = i18n.parse_bool(text)
+    if answer is False:
+        settings["condivisa"] = None
+        return
+    missing = []
+    if not config["persona"]:
+        missing.append(terms.command('imposta persona "NOME"'))
+    if not (settings.get("cartella_comune") or config["cartella_comune"]):
+        missing.append(terms.command("imposta cartella_comune PERCORSO"))
+    if missing:
+        raise GestionaleError(t("To share a job, first: {list}.", list=", ".join(missing)))
+    settings["condivisa"] = True if answer else " ".join(text.split())[:80]
 
 
 def command_lingua(options) -> None:
@@ -933,7 +1002,7 @@ def command_riepilogo(options) -> None:
 
 def _warn_long_days(workspace: Workspace, start, end) -> None:
     totals = defaultdict(float)
-    for item in hr.in_period(workspace.days, start, end):
+    for item in hr.in_period(workspace.own, start, end):
         totals[item.day] += item.total_ms / hr.HOUR
     for day, amount in sorted(totals.items()):
         if amount > 12:
@@ -953,7 +1022,7 @@ def command_giornate(options) -> None:
         rows.append(
             [
                 report.show_date(item.day),
-                terms.show(item.project),
+                terms.show(item.project) + (f" ({item.person})" if item.person else ""),
                 report.kind_label(item, settings),
                 number(item.total_ms / hr.HOUR),
                 number(hr.round_hours(item.total_ms, workspace.config)) if hr.is_billable(item, settings) else "—",
@@ -1050,6 +1119,9 @@ def existing_project(name: str) -> str:
 
 def command_registra(options) -> None:
     project = existing_project(options.commessa)
+    person = " ".join((options.persona or "").split())[:40]
+    if person and team.same_person(person, storage.load_config()["persona"]):
+        person = ""
 
     def action(entries):
         revision = 0
@@ -1069,13 +1141,14 @@ def command_registra(options) -> None:
             "revisione": revision,
             "attivita": options.attivita or "",
             "nota": options.nota or "",
-            "pc": options.pc,
+            "pc": options.pc and not person,
+            **({"persona": person} if person else {}),
         }
         entries["ore"].append(entry)
         return entry
 
     entry = change_entries(action)
-    values = {"date": report.show_date(options.data), "type": terms.show(entry["tipo"]), "job": project}
+    values = {"date": report.show_date(options.data), "type": terms.show(entry["tipo"]), "job": f"{project} ({person})" if person else project}
     print(t("Entry {id}: {hours} hours on {job}, {date}, {type}.", id=entry["id"], hours=number(entry["ore"]), **values))
 
 
@@ -1103,7 +1176,8 @@ def command_voci(options) -> None:
     entries = storage.load_entries()
     rows = []
     for entry in entries["ore"]:
-        rows.append([entry["id"], entry["data"], entry["progetto"], t("hours"), number(entry["ore"]), entry["nota"]])
+        note = ": ".join(filter(None, (entry.get("persona"), entry["nota"])))
+        rows.append([entry["id"], entry["data"], entry["progetto"], t("hours"), number(entry["ore"]), note])
     for entry in entries["spese"]:
         rows.append([entry["id"], entry["data"], entry["progetto"], t("expense"), number(entry["importo"]), entry["descrizione"]])
     for entry in entries["revisioni"]:
@@ -1272,7 +1346,7 @@ def command_pc(options) -> None:
     workspace = Workspace(refresh=not options.fermo)
     config = workspace.config
     start, end = period_of(options)
-    days = hr.in_period(workspace.days, start, end)
+    days = hr.in_period(workspace.own, start, end)
     wanted = workspace.resolve(options.commessa) if options.commessa else None
     found = []
     for name in sorted({item.project for item in days}):
@@ -1283,7 +1357,7 @@ def command_pc(options) -> None:
         present = sum(item.ms + (item.manual_ms if item.pc_ms else 0.0) for item in owned) / hr.HOUR
         found.append({"progetto": name, **costs, "ore_pc_ia_sola": max(0.0, costs["ore_pc"] - present)})
     found.sort(key=lambda item: -item["ore_pc"])
-    ever = pricing.computer_costs(workspace.days, config)["ore_pc"]
+    ever = pricing.computer_costs(workspace.own, config)["ore_pc"]
     if options.json:
         print_json({"dal": start, "al": end, "progetti": found, "ore_totali": ever, "ore_vita": config["pc_ore_vita"]})
         return
@@ -1329,7 +1403,7 @@ def command_token(options) -> None:
     known = limits.readings(workspace.store)
     plans = tokens.capacity(workspace.store, known)
     start, end = period_of(options)
-    days = hr.in_period(workspace.days, start, end)
+    days = hr.in_period(workspace.own, start, end)
     wanted = workspace.resolve(options.commessa) if options.commessa else ""
     found = []
     for name in sorted({item.project for item in days}):
@@ -1342,7 +1416,7 @@ def command_token(options) -> None:
                 "progetto": name,
                 **totals,
                 "quota": tokens.share_of(days, name),
-                "mesi": [{"mese": f"{year}-{month:02d}", "quota": share} for (year, month), share in tokens.shares(workspace.days, name, start, end).items()],
+                "mesi": [{"mese": f"{year}-{month:02d}", "quota": share} for (year, month), share in tokens.shares(workspace.own, name, start, end).items()],
                 "quota_ia": pricing.ai_share(workspace.days, config, name, start, end),
                 "limiti": tokens.limits_taken(owned, plans),
                 "attivita": tokens.by_activity(owned),
@@ -1350,7 +1424,7 @@ def command_token(options) -> None:
         )
     found.sort(key=lambda item: -item["quota"])
     hours = options.ore or (_hours_left(workspace, wanted) if wanted else None)
-    ahead = tokens.forecast(workspace.days, plans, hours, wanted) if hours else None
+    ahead = tokens.forecast(workspace.own, plans, hours, wanted) if hours else None
     if options.json:
         listed = [
             {"strumento": tool, "giorni": round(minutes / 1440), "usato": percent, "riparte": datetime.fromtimestamp(ends / 1000), "letto": datetime.fromtimestamp(moment / 1000)}
@@ -1486,6 +1560,104 @@ def _print_forecast(ahead: dict, finishing: str, config: dict, plans: dict) -> N
         print(i18n.plural("Worked out from what 1 job has used so far.", "Worked out from what {n} jobs have used so far.", ahead["commesse"]))
 
 
+def command_gruppo(options) -> None:
+    """Chi ha lavorato su una commessa, quanto, e come si divide il compenso."""
+    workspace = Workspace(refresh=not options.fermo)
+    config = workspace.config
+    if not options.fermo:
+        # Chi lo chiede vuole i dati di adesso: si riprova anche una cartella che poco fa non rispondeva.
+        if any(not team.reachable(folder) for folder in _shared_folders(config)):
+            team.gather(config, insist=True)
+            workspace = Workspace(refresh=False)
+            config = workspace.config
+        team.publish(workspace.own, workspace.entries, workspace.mine)
+    if options.esporta:
+        if not options.commessa:
+            raise GestionaleError(t("Name the job."))
+        path = team.export(workspace.resolve(options.commessa), workspace.own, workspace.entries, workspace.mine, Path(options.esporta).expanduser())
+        print(t("File to send to your colleague, who adds it with {command}: {path}", command=terms.command("importa FILE"), path=path))
+        return
+    if options.togli:
+        if not options.commessa:
+            raise GestionaleError(t("Name the job."))
+        project = workspace.resolve(options.commessa)
+        if not team.forget(project, options.togli, config, workspace.projects()):
+            raise GestionaleError(t("No file from {person} on {job}. What comes from the shared folder is removed by that person, with {command}.", person=options.togli, job=project, command=terms.command("commessa NOME --condivisa no")))
+        print(t("Removed the work of {person} on {job}.", person=options.togli, job=project))
+        return
+    names = [workspace.resolve(options.commessa)] if options.commessa else workspace.projects()
+    shared = team.shared_jobs(config)
+    content = []
+    for name in names:
+        people = team.people(workspace.days, workspace.entries, config, name)
+        if options.commessa or name in shared or len(people) > 1:
+            budget = pricing.review(workspace.days, workspace.entries, config, name)
+            holder = storage.project_settings(config, name).get("preventivo_di") or ""
+            content.append({"commessa": name, "condivisa": name in shared, "preventivo_di": holder, "persone": people, "ore_previste": budget["ore_previste"], "ore_usate": budget["ore_usate"]})
+    updated = {}
+    for item in workspace.received:
+        updated[item["persona"]] = max(updated.get(item["persona"], ""), item["aggiornato"])
+    folders = _shared_folders(config)
+    if options.json:
+        status = [{"cartella_comune": folder, "raggiungibile": team.reachable(folder)} for folder in folders]
+        print_json({"persona": config["persona"], "cartelle": status, "aggiornato": updated, "regole_diverse": team.different_rules(workspace.received, config), "commesse": content})
+        return
+    for position, item in enumerate(content):
+        print(("\n" if position else "") + item["commessa"])
+        _print_people(item, config, detailed=bool(options.commessa))
+    if not content:
+        print(t("No job with more than one person."))
+    _print_team_notes(workspace, folders, updated)
+
+
+def _shared_folders(config: dict) -> list:
+    found = {config["cartella_comune"], *(settings.get("cartella_comune") for settings in config["progetti"].values())}
+    return sorted(filter(None, found))
+
+
+def _print_people(item: dict, config: dict, detailed: bool) -> None:
+    rows = [
+        [
+            row["persona"] or t("You"),
+            ", ".join(row["strumenti"]) or "—",
+            number(row["ore"], 1),
+            number(row["ore_settimana"], 1),
+            _percent(row["quota"]),
+            report.euro(row["importo"], config) if row["importo"] is not None else "—",
+            report.show_date(row["ultimo_giorno"]),
+        ]
+        for row in item["persone"]
+    ]
+    if not rows:
+        print(t("No hours recorded in this period."))
+        return
+    print_table([t("Person"), t("Tools"), t("Hours"), t("This week"), t("Share"), t("Fee"), t("Last day")], rows, right=(2, 3, 4, 5))
+    if detailed:
+        print()
+        for row in item["persone"]:
+            names = ", ".join(f"{terms.show(activity['nome'])} {number(activity['ore'], 1)} h" for activity in row["attivita"][:6])
+            print(f"{row['persona'] or t('You')}: {names}")
+    if item["preventivo_di"]:
+        print(t("The quote is held by {person}: here only your own hours are invoiced.", person=item["preventivo_di"]))
+    if item["ore_previste"]:
+        print(t("Hours used by everyone: {used} of {planned} planned", used=number(item["ore_usate"], 1), planned=number(item["ore_previste"], 1)))
+
+
+def _print_team_notes(workspace: Workspace, folders: list, updated: dict) -> None:
+    config = workspace.config
+    if updated:
+        dates = ", ".join(f"{person} {report.show_date(date.fromisoformat(day))}" for person, day in sorted(updated.items()))
+        print("\n" + t("Data received up to: {list}", list=dates))
+    for person in team.different_rules(workspace.received, config):
+        print(t("{person} counts breaks in another way: set the same values of {list} to compare the hours.", person=person, list=", ".join(terms.show_setting(key) for key in team.RULES)))
+    for folder in folders:
+        if not team.reachable(folder):
+            print(t("The shared folder {path} cannot be reached: the latest copy is used.", path=folder))
+    if not updated and not team.shared_jobs(config):
+        steps = ", ".join(terms.command(text) for text in ('imposta persona "NOME"', "imposta cartella_comune PERCORSO", "commessa NOME --condivisa sì"))
+        print("\n" + t("To work with colleagues, on each computer: {list}.", list=steps))
+
+
 def command_prezzo(options) -> None:
     workspace = Workspace(refresh=not options.fermo)
     config = workspace.config
@@ -1502,7 +1674,7 @@ def command_prezzo(options) -> None:
     criterion = result["criterio"]
     print(f"{project} – {result['cliente'] or t('client not given')}\n")
     print(t("Fee by each pricing basis (the arrow marks the chosen one)"))
-    worked = t("Hours: {n} × {rate}", n=number(result["ore_fatturabili"]), rate=report.euro(result["tariffa"], config))
+    worked = t("Hours: {n} × {rate}", n=number(result["ore_fatturabili"]), rate=report.euro(result["tariffa_media"], config))
     line(worked, result["secondo_le_ore"], criterion == "ore")
     line(t("Product: value of the deliverables"), result["secondo_il_prodotto"], criterion == "prodotto")
     line(t("Both: product plus extra hours"), result["entrambi"], criterion == "entrambi")
@@ -1614,7 +1786,7 @@ def command_offerta(options) -> None:
     result = pricing.statement(workspace.days, workspace.entries, workspace.config, project, None, None)
     # L'offerta parla del lavoro da fare: niente ore già svolte, spese sostenute o extra maturati.
     result.update(
-        {"giornate": [], "spese": [], "totale_spese": 0.0, "extra_revisioni": 0.0, "extra_ore": 0.0, "quota_ia_addebitata": 0.0}
+        {"giornate": [], "spese": [], "totale_spese": 0.0, "extra_revisioni": 0.0, "extra_ore": 0.0, "quota_ia_addebitata": 0.0, "per_tariffa": {}}
     )
     if settings["criterio"] == pricing.BY_HOURS:
         if not settings["ore_previste"] or not settings["tariffa"]:
@@ -1697,6 +1869,13 @@ def command_fattura(options) -> None:
 
 
 def command_importa(options) -> None:
+    content = team.read_file(Path(options.file).expanduser())
+    if content:
+        team.accept(content)
+        hours = sum(row["ore"] for row in content["giornate"])
+        project = team.local_project(content["commessa"], storage.load_config(), Workspace(refresh=False).projects())
+        print(t("Added the work of {person} on {job}: {hours} hours, up to {date}.", person=content["persona"], job=project, hours=number(hours, 1), date=report.show_date(date.fromisoformat(content["aggiornato"]))))
+        return
     sessions = _chat_export.read_export(Path(options.file).expanduser())
     with storage.locked():
         store = storage.load_sessions()
@@ -1837,6 +2016,10 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--ritenuta", help=t("yes or no: the client withholds tax (Italy)"))
     sub.add_argument("--cartella", action="append", help=t("can be repeated"))
     sub.add_argument("--parola", action="append", help=t("word in the title of the chat; can be repeated"))
+    sub.add_argument("--condivisa", help=t("yes or no, or the name your colleagues give to the job"))
+    sub.add_argument("--capofila", help=t("yes or no: the quote and the invoice of a shared job are yours"))
+    sub.add_argument("--persona", help=t("with --rate: the rate of this person on the job"))
+    sub.add_argument("--cartella-comune", help=t("folder shared with the colleagues of this job only"))
     sub.add_argument("--studio", help=t("letterhead different from the general one"))
     sub.add_argument("--recapiti", help=t("lines separated by |"))
     sub.add_argument("--logo", help=t("logo file, or no"))
@@ -1916,6 +2099,13 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--json", action="store_true")
     with_period(sub)
 
+    sub = add("gruppo", command_gruppo, t("Who worked on a job, how much, and how the fee is split"))
+    sub.add_argument("commessa", nargs="?")
+    sub.add_argument("--esporta", metavar="FILE", help=t("write your hours on this job to a file, for those without the shared folder"))
+    sub.add_argument("--togli", metavar=t("person"), help=t("remove what a colleague sent as a file"))
+    sub.add_argument("--json", action="store_true")
+    with_frozen(sub)
+
     sub = add("giornate", command_giornate, t("Hours day by day"))
     sub.add_argument("--commessa")
     with_period(sub)
@@ -1938,6 +2128,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--attivita")
     sub.add_argument("--nota")
     sub.add_argument("--tipo", choices=hr.KINDS)
+    sub.add_argument("--persona", help=t("hours of a colleague who does not use Gestionale"))
     sub.add_argument("--pc", action="store_true", help=t("the computer was in use: count its wear and electricity"))
 
     sub = add("spesa", command_spesa, t("Add an expense"))

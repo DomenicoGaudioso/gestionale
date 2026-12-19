@@ -123,6 +123,23 @@ The share of a month compares the forecast with your usual use: the average of t
 
 Tokens are counted from version 0.8, and before that as far as the logs still on the computer go: Claude Code normally keeps them for 30 days. Copilot declares the tokens it read only when the session is closed.
 
+## Work of several people
+
+Each person keeps their own register. For shared jobs the program writes one file per person, with the totals of each day, into the folder they have in common; the others add them up.
+
+- The hours of two people add up, even at the same time: they are two working hours. The parallel sessions of one person share the time, as always.
+- Hours are comparable if breaks are counted alike: `team` warns when `max_break_min`, `max_watch_min` or `margin_min` differ.
+- **Share with the `hours` basis** = value of one's billable hours ÷ value of everyone's. Each with their own rate, if given.
+- **Share with `product` and `both`**: the price of each deliverable is split between those who worked on the activity with the same name, in proportion to their hours. A deliverable nobody worked on follows the value of all the hours. Hours paid apart go to whoever did them.
+- The **fee** split is the amount due without expenses; for a closed job, what was received.
+- Tokens, subscriptions and computer costs stay with each person: they are not shared and do not change the split.
+- Planned hours, deadline and revision rounds belong to the job: those of whoever holds the quote count for everyone.
+- Deliverables marked as delivered by a colleague become proposals to confirm.
+
+Example: report 3,000 done by Anna alone, drawings 1,000 with 2 hours of Anna and 6 of Luke. Anna 3,000 + 250 = 3,250, Luke 750.
+
+If the folder cannot be reached, the latest copy received is used. The split is a proposal: agree on it together, because hours do not tell everything, starting with responsibility.
+
 ## Computer costs
 
 - **Hours of use**: the time you were working with the AI, plus the time the AI worked on its own. Two activities at once share it: an hour stays an hour. Hours added with `log` count only with `--computer`.

@@ -9,6 +9,7 @@ Criteri:
 from __future__ import annotations
 
 import calendar
+from collections import defaultdict
 from datetime import date, timedelta
 
 from . import hours as hr
@@ -39,8 +40,26 @@ def last_billed_day(entries: dict, project: str) -> date | None:
     return max(days) if days else None
 
 
+def rate_of(item: hr.Day, settings: dict, config: dict) -> float:
+    """La tariffa di chi ha lavorato: quella della commessa, se per quella persona non ne è stata scelta una."""
+    name = " ".join((item.person or config["persona"]).split()).casefold()
+    for person, rate in (settings.get("tariffe") or {}).items():
+        if name and " ".join(person.split()).casefold() == name:
+            return rate
+    return settings["tariffa"]
+
+
+def _by_rate(groups: dict) -> list:
+    """Ore e importo per ogni tariffa, dalla più alta: così le righe di un documento sommano al totale."""
+    return [{"tariffa": rate, "ore": hours, "importo": money(hours * rate)} for rate, hours in sorted(groups.items(), reverse=True)]
+
+
 def ai_share(days: list, config: dict, project: str, start: date | None, end: date | None) -> float:
-    """Quota degli abbonamenti: ogni mese si ripartisce in base ai token usati, o alle ore dove non si conoscono."""
+    """Quota degli abbonamenti: ogni mese si ripartisce in base ai token usati, o alle ore dove non si conoscono.
+
+    Solo il proprio lavoro: quello dei colleghi pesa sui loro abbonamenti.
+    """
+    days = [item for item in days if not item.person]
     monthly = config["abbonamenti_mensili"]
     if not monthly:
         return 0.0
@@ -94,6 +113,7 @@ def statement(days: list, entries: dict, config: dict, project: str, start: date
     }
     prompts = 0
     sessions = set()
+    worth = {"ore": defaultdict(float), "revisioni": defaultdict(float), "extra": defaultdict(float)}
     for item in selected:
         rounded = hr.round_hours(item.total_ms, config)
         hours["misurate"] += item.total_ms / hr.HOUR
@@ -104,10 +124,16 @@ def statement(days: list, entries: dict, config: dict, project: str, start: date
             hours["escluse"] += rounded
             continue
         hours["fatturabili"] += rounded
+        own_rate = rate_of(item, settings, config)
+        worth["ore"][own_rate] += rounded
         if item.kind == hr.EXTRA:
             hours["extra"] += rounded
+            worth["extra"][own_rate] += rounded
         if item.kind == hr.REVISION and item.revision > (settings["revisioni_incluse"] or 0):
             hours["revisioni_extra"] += rounded
+            worth["revisioni"][own_rate] += rounded
+    by_rate = {key: _by_rate(groups) for key, groups in worth.items()}
+    values = {key: money(sum(row["importo"] for row in rows)) for key, rows in by_rate.items()}
 
     expenses = []
     for entry in entries["spese"]:
@@ -125,6 +151,11 @@ def statement(days: list, entries: dict, config: dict, project: str, start: date
         "dal": start or (min(item.day for item in selected) if selected else None),
         "al": end or (max(item.day for item in selected) if selected else None),
         "tariffa": rate,
+        "tariffa_media": values["ore"] / hours["fatturabili"] if hours["fatturabili"] else rate,
+        "per_tariffa": by_rate,
+        "valore_ore": values["ore"],
+        "valore_extra": values["extra"],
+        "valore_revisioni": values["revisioni"],
         "ore_misurate": hours["misurate"],
         "ore_fatturabili": hours["fatturabili"],
         "ore_escluse": hours["escluse"],
@@ -147,15 +178,15 @@ def statement(days: list, entries: dict, config: dict, project: str, start: date
         "extra_ore": 0.0,
     }
     if settings["criterio"] == BY_HOURS:
-        result["compenso"] = money(hours["fatturabili"] * rate)
+        result["compenso"] = values["ore"]
         if config["addebita_ia"] and not settings["interno"]:
             result["quota_ia_addebitata"] = result["quota_ia"]
     else:
         agreed = settings["prezzo"] if settings["prezzo"] is not None else value["totale"]
         result["prezzo_prodotto"] = money(agreed or 0.0)
-        result["extra_revisioni"] = money(hours["revisioni_extra"] * rate)
+        result["extra_revisioni"] = values["revisioni"]
         if settings["criterio"] == BOTH:
-            result["extra_ore"] = money(hours["extra"] * rate)
+            result["extra_ore"] = values["extra"]
         result["compenso"] = money(result["prezzo_prodotto"] + result["extra_revisioni"] + result["extra_ore"])
     if settings["interno"]:
         result["compenso"] = 0.0
@@ -206,18 +237,18 @@ def advice(days: list, entries: dict, config: dict, project: str) -> dict:
     card = product.load(entries, project)
     value = product.valuation(card, rate)
     quota = base["quota_ia"] if config["addebita_ia"] else 0.0
-    by_hours = money(base["ore_fatturabili"] * rate + quota)
-    revisions = money(base["ore_revisioni_extra"] * rate)
+    by_hours = money(base["valore_ore"] + quota)
+    revisions = base["valore_revisioni"]
     by_product = None
     both = None
     if value["totale"] is not None:
         by_product = money(value["totale"] + revisions)
-        both = money(by_product + base["ore_extra"] * rate)
+        both = money(by_product + base["valore_extra"])
     chosen = {BY_HOURS: by_hours, BY_PRODUCT: by_product, BOTH: both}[settings["criterio"]]
 
     own = own_costs(base)
-    planned = max(base["ore_fatturabili"], settings["ore_previste"] or 0.0)
-    threshold = money(planned * rate + own)
+    left = max(0.0, (settings["ore_previste"] or 0.0) - base["ore_fatturabili"])
+    threshold = money(base["valore_ore"] + left * base["tariffa_media"] + own)
     price = chosen
     if settings["criterio"] != BY_HOURS and settings["prezzo"] is not None:
         price = base["compenso"]
@@ -227,6 +258,8 @@ def advice(days: list, entries: dict, config: dict, project: str) -> dict:
         "cliente": settings["cliente"],
         "criterio": settings["criterio"],
         "tariffa": rate,
+        "tariffa_media": base["tariffa_media"],
+        "per_tariffa": base["per_tariffa"],
         "secondo_le_ore": by_hours,
         "secondo_il_prodotto": by_product,
         "entrambi": both,
@@ -268,7 +301,7 @@ def received_total(entries: dict, project: str) -> float:
     return money(sum(item["importo"] for item in entries["incassi"] if item["progetto"] == project))
 
 
-def _paid_apart(item: hr.Day, settings: dict) -> bool:
+def paid_apart(item: hr.Day, settings: dict) -> bool:
     """Ore che il cliente paga oltre al prezzo: non consumano il preventivo."""
     if settings["criterio"] == BY_HOURS:
         return False
@@ -290,7 +323,7 @@ def review(days: list, entries: dict, config: dict, project: str) -> dict:
     """
     settings = project_settings(config, project)
     base = statement(days, entries, config, project, None, None)
-    rate = settings["tariffa"]
+    rate = base["tariffa_media"]
     quoted = base["prezzo_prodotto"] if settings["criterio"] != BY_HOURS else 0.0
     own = own_costs(base)
     closed = settings["stato"] == CLOSED
@@ -302,7 +335,7 @@ def review(days: list, entries: dict, config: dict, project: str) -> dict:
     apart = added = 0.0
     for item in base["giornate"]:
         amount = item.total_ms / hr.HOUR
-        if _paid_apart(item, settings):
+        if paid_apart(item, settings):
             apart += amount
         elif item.kind in (hr.REVISION, hr.EXTRA, hr.FIX):
             added += amount

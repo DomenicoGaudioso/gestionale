@@ -76,6 +76,7 @@ Chiedi a parole tue:
 - «Quanto ho usato il computer questo mese?»
 - «Quanto abbonamento si è preso il ponte Rossi?»
 - «Quanti token servono per un lavoro di 20 ore?»
+- «Il ponte Rossi lo faccio con Luca: chi ha fatto cosa, e come dividiamo il compenso?»
 
 Tutti i comandi sono in [comandi.md](docs/it/comandi.md). Funzionano anche senza IA: `python skills/gestionale/scripts/gestionale.py cruscotto --apri`.
 
@@ -112,6 +113,31 @@ Quando una commessa va oltre, il gestionale ti dice quale delle due cose è succ
 - **Budget sforato**: le ore in più vengono da revisioni, extra e correzioni che nel preventivo non c'erano.
 
 Ti avvisa all'80% delle ore, quando c'è ancora tempo per parlarne con il cliente. Se l'importo si conosce solo alla fine, segni l'incasso e vedi quanto ha reso davvero. Dopo due commesse finite ti dice anche di quanto correggere le stime. Basta chiedere: «ho sforato o avevo sbagliato il preventivo?».
+
+## Un preventivo, più persone
+
+Tu lavori con Claude, il collega con GPT, e il cliente ha ricevuto un preventivo solo. Ognuno installa il gestionale sul suo computer, e la commessa somma il lavoro di tutti e due:
+
+```text
+imposta persona "Luca"                        # come ti vedono i colleghi
+imposta cartella_comune "D:/OneDrive/Studio"  # una cartella che avete già in comune
+commessa "Ponte Rossi" --condivisa sì         # solo le commesse che scegli tu
+gruppo "Ponte Rossi"                          # chi ha fatto cosa, e la quota di ognuno
+```
+
+| Persona | Strumenti | Ore | Quota | Compenso |
+|---|---|---|---|---|
+| Anna | Claude Code | 14 | 68% | 2.730,77 € |
+| Luca | Codex | 11 | 32% | 1.269,23 € |
+
+- **Le ore si contano con le stesse regole qualunque sia l'IA**, quindi si possono confrontare. I token di fornitori diversi no, e non entrano mai nella divisione.
+- **Ore previste e avvisi di sforamento guardano tutti.** Se il preventivo è di 30 ore, 14 tue e 11 di Luca ne lasciano 5.
+- **Il compenso si divide secondo ciò che è stato fatto**: ogni consegna va a chi ci ha lavorato, in proporzione alle ore. Con il criterio `ore` conta il valore delle ore. `commessa "Ponte Rossi" --persona Luca --tariffa 45` dà a una persona una tariffa sua.
+- **Il preventivo lo tiene uno solo.** Nel registro degli altri risultano da fatturare solo le loro ore.
+
+Niente cartella comune? `gruppo "Ponte Rossi" --esporta FILE` scrive un file da mandare, e `importa FILE` lo aggiunge. Se il collega usa ChatGPT nel browser, importa le chat esportate nel suo gestionale. Se non vuole usarlo, segna tu le sue ore: `registra "Ponte Rossi" 3 --persona Luca --attivita "Tavole"`.
+
+Nel file ci sono i totali di ogni giornata, mai richieste, note, clienti, tariffe o importi.
 
 ## Anche il computer è un costo
 
@@ -182,7 +208,7 @@ Per confronto, un solo messaggio in un progetto vuoto invia circa 10.000 token c
 - **Tetto mensile**: 50.000 token, poi si ferma fino al mese dopo. Si cambia con `imposta token_al_mese 20000`.
 - **Senza IA**: «spegni l'analisi automatica», oppure `imposta analisi no`. Ore e attività continuano a essere riconosciute dagli indizi.
 - **Un altro modello**: `imposta modello_analisi NOME`.
-- Quando chiedi qualcosa sulle tue commesse, l'assistente legge circa 1.400 token di istruzioni, come per qualsiasi skill.
+- Quando chiedi qualcosa sulle tue commesse, l'assistente legge circa 1.600 token di istruzioni, come per qualsiasi skill.
 
 ## Dati e riservatezza
 
@@ -192,6 +218,7 @@ Per confronto, un solo messaggio in un progetto vuoto invia circa 10.000 token c
 - **Cosa può fare**: solo rispondere con un testo, che il programma controlla. Parte senza strumenti e non può modificare nulla.
 - **Cosa viene salvato**: per ogni richiesta l'orario, i primi 160 caratteri, la cartella, il ramo e i nomi dei file toccati. Compaiono nel cruscotto e nella scheda interna, mai nei documenti per il cliente.
 - **Percentuale dell'abbonamento**: qualche volta al giorno il programma lancia il comando `/usage` del tuo Claude Code, che non interroga il modello. `imposta limiti no` lo spegne.
+- **Commesse condivise**: solo per quelle che scegli, un file con i totali di ogni giornata va nella cartella che hai in comune con i colleghi. Non passa dai nostri server: non ce ne sono.
 - **Puoi cancellare tutto** quando vuoi: basta togliere la cartella `.gestionale`. I dettagli sono nella [pagina sulla privacy](PRIVACY.md#in-italiano).
 - Fai una copia di `.gestionale`: è la base delle tue fatture. Non caricarla in una repo pubblica. Per spostarla imposta la variabile `GESTIONALE_HOME`.
 

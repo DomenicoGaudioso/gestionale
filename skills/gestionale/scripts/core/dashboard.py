@@ -10,7 +10,7 @@ from datetime import date, datetime, timedelta
 from html import escape
 from pathlib import Path
 
-from . import analysis, branding, limits, pricing, product, report, tokens
+from . import analysis, branding, limits, pricing, product, report, team, tokens
 from . import hours as hr
 from .attribution import UNASSIGNED
 from .i18n import locale_tag, plural, quantity, show_moment, t
@@ -121,7 +121,7 @@ def _alerts(summary: dict, settings: dict, today: date) -> list:
         if summary["prezzo"] is None:
             # Può essere normale: a volte l'importo si conosce solo alla fine.
             alerts.append(["nota", t("The deliverables have no price")])
-        elif summary["resa"] is not None and summary["resa"] < settings["tariffa"] * 0.98 and not budget["esiti"]:
+        elif summary["resa"] is not None and summary["resa"] < summary["tariffa_media"] * 0.98 and not budget["esiti"]:
             alerts.append(["critico", t("The price yields less than your rate")])
         if summary["criterio"] == pricing.BY_PRODUCT and summary["ore_extra"] > 0:
             alerts.append(["attenzione", t("{n} extra hours outside the price", n=report.number(summary["ore_extra"]))])
@@ -170,6 +170,24 @@ def _consumption(project: str, owned: list, days: list, config: dict, plans: dic
     }
 
 
+def _people(days: list, entries: dict, config: dict, project: str) -> list:
+    """Chi ha lavorato alla commessa, se non sei solo tu."""
+    found = team.people(days, entries, config, project)
+    if len(found) < 2:
+        return []
+    return [
+        {
+            "nome": row["persona"] or t("You"),
+            "strumenti": ", ".join(row["strumenti"]),
+            "ore": round(row["ore"], 2),
+            "ore_settimana": round(row["ore_settimana"], 2),
+            "quota": round(row["quota"] * 100),
+            "importo": row["importo"],
+        }
+        for row in found
+    ]
+
+
 def _summary(project: str, days: list, store: dict, entries: dict, config: dict, today: date) -> dict:
     settings = project_settings(config, project)
     owned = [item for item in days if item.project == project]
@@ -177,8 +195,10 @@ def _summary(project: str, days: list, store: dict, entries: dict, config: dict,
     advice = pricing.advice(days, entries, config, project)
     pending = pricing.to_invoice(days, entries, config, project)
     per_day = defaultdict(float)
+    mine = defaultdict(float)
     for item in owned:
         per_day[item.day] += item.total_ms / hr.HOUR
+        mine[item.day] += 0.0 if item.person else item.total_ms / hr.HOUR
     monday = today - timedelta(days=today.weekday())
     done, total = product.progress(card)
     revisions = [item for item in entries["revisioni"] if item["progetto"] == project]
@@ -202,6 +222,9 @@ def _summary(project: str, days: list, store: dict, entries: dict, config: dict,
         "ore_oggi": round(per_day.get(today, 0.0), 2),
         "ore_settimana": round(sum(amount for day, amount in per_day.items() if monday <= day <= today), 2),
         "ore_totali": round(sum(per_day.values()), 2),
+        "mie_oggi": round(mine.get(today, 0.0), 2),
+        "mie_settimana": round(sum(amount for day, amount in mine.items() if monday <= day <= today), 2),
+        "persone": _people(days, entries, config, project),
         "ore_extra": round(advice["ore_extra"], 2),
         "ore_previste": settings["ore_previste"],
         "consuntivo": budget,
@@ -218,6 +241,7 @@ def _summary(project: str, days: list, store: dict, entries: dict, config: dict,
         "costo_pc": costs["costo_pc"],
         "ia": {},
         "tariffa": settings["tariffa"],
+        "tariffa_media": advice["tariffa_media"],
         "revisioni_fatte": len(revisions),
         "revisioni_incluse": settings["revisioni_incluse"],
         "revisione_aperta": next((item["nota"] or t("Revision {n}", n=item["numero"]) for item in revisions if item.get("al") is None), ""),
@@ -247,8 +271,8 @@ def build_data(names: list, days: list, store: dict, entries: dict, config: dict
     known = limits.readings(store)
     plans = tokens.capacity(store, known)
     for item in projects:
-        owned = [day for day in days if day.project == item["nome"]]
-        item["ia"] = _consumption(item["nome"], owned, days, config, plans, today)
+        mine = [day for day in days if not day.person]
+        item["ia"] = _consumption(item["nome"], [day for day in mine if day.project == item["nome"]], mine, config, plans, today)
     weight = {"critico": 0, "attenzione": 1, "nota": 2}
 
     def order(item: dict) -> tuple:

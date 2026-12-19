@@ -123,6 +123,23 @@ La parte di un mese confronta la previsione con il tuo uso abituale: la media de
 
 I token si contano dalla versione 0.8, e prima fin dove arrivano i registri ancora sul computer: Claude Code di norma li tiene 30 giorni. Copilot dichiara i token letti solo alla chiusura della sessione.
 
+## Lavoro di più persone
+
+Ognuno tiene il suo registro. Per le commesse condivise il programma scrive, nella cartella in comune, un file a persona con i totali di ogni giornata; gli altri li sommano.
+
+- Le ore di due persone si sommano anche se contemporanee: sono due ore di lavoro. Le sessioni parallele di una stessa persona si dividono il tempo, come sempre.
+- Le ore sono confrontabili se le pause si contano allo stesso modo: `gruppo` avvisa quando `pausa_max_min`, `presidio_max_min` o `margine_min` sono diversi.
+- **Quota con il criterio `ore`** = valore delle proprie ore fatturabili ÷ valore di quelle di tutti. Ognuno con la sua tariffa, se c'è.
+- **Quota con `prodotto` ed `entrambi`**: il prezzo di ogni consegna si divide fra chi ha lavorato all'attività con lo stesso nome, in proporzione alle ore. Una consegna a cui non risulta nessuno segue il valore di tutte le ore. Le ore pagate a parte vanno a chi le ha fatte.
+- Il **compenso** diviso è quello dovuto, senza spese; per una commessa conclusa, quello incassato.
+- Token, abbonamenti e costi del computer restano di ognuno: non si condividono e non cambiano la divisione.
+- Ore previste, scadenza e giri di revisione sono della commessa: quelli di chi tiene il preventivo valgono per tutti.
+- Le consegne segnate da un collega diventano proposte da confermare.
+
+Esempio: relazione da 3.000 € fatta da Anna da sola, tavole da 1.000 € con 2 ore di Anna e 6 di Luca. Ad Anna 3.000 + 250 = 3.250 €, a Luca 750 €.
+
+Se la cartella non si raggiunge vale l'ultima copia ricevuta. La divisione è una proposta: decidetela insieme, perché le ore non dicono tutto, a partire dalla responsabilità.
+
 ## Costi del computer
 
 - **Ore d'uso**: il tempo in cui eri al lavoro con l'IA, più quello in cui l'IA lavorava da sola. Due attività insieme se lo dividono: un'ora resta un'ora. Le ore aggiunte con `registra` contano solo con `--pc`.

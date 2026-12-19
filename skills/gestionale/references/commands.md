@@ -86,6 +86,9 @@ With the `hours` basis the statement starts the day after the last invoice and a
 | `computer [J] [period] [--json]` | hours of computer use, wear and electricity by job |
 | `tokens [J] [period] [--hours N] [--json]` | tokens, share of your AI use and of the weekly limit by job; with a job also its activities and what is left to finish; `--hours N` forecasts new work |
 | `tokens --used PERCENT --resets DATE [--tool NAME]` | save the percentage of the weekly limit shown by a tool; with the time: `2026-12-23T10:00` |
+| `team [J] [--json]` | who worked on each shared job, with hours, share and fee; with a job also the activities of each person |
+| `team J --export FILE` | write your hours on the job to a file, for those without the shared folder: they add it with `import FILE` |
+| `team J --remove PERSON` | remove what a colleague sent as a file |
 | `days [--job J] [period]` | hours day by day, with the activity |
 | `sessions [--job J] [--no-job] [period]` | collected sessions, with their code |
 | `entries [--job J]` | hours, expenses, revisions, invoices and payments added by hand, with their number |
@@ -96,7 +99,7 @@ With the `hours` basis the statement starts the day after the last invoice and a
 | Command | Effect |
 |---|---|
 | `update` | collect new sessions |
-| `log J HOURS [--date D] [--activity A] [--note T] [--type TYPE] [--computer]` | hours worked without AI; `--computer` if the computer was in use |
+| `log J HOURS [--date D] [--activity A] [--note T] [--type TYPE] [--person P] [--computer]` | hours worked without AI; `--person` for a colleague who does not use Gestionale, `--computer` if the computer was in use |
 | `expense J AMOUNT DESCRIPTION [--date D] [--not-charged]` | job expense |
 | `assign CODE... [--job J] [--activity A] [--type TYPE]` | move whole sessions, or change their activity and type |
 | `revision J [--note T] [--date D]` | open a revision round |
@@ -104,7 +107,7 @@ With the `hours` basis the statement starts the day after the last invoice and a
 | `describe J DATE "TEXT"` | text of a day; without text it is removed |
 | `describe J --file FILE` | several days at once, from JSON `{"2026-12-01": "text"}` |
 | `delete NUMBER` | remove an entry added by hand |
-| `import FILE` | chats exported from claude.ai or ChatGPT (`conversations.json` or `.zip`) |
+| `import FILE` | chats exported from claude.ai or ChatGPT (`conversations.json` or `.zip`), or the hours sent by a colleague |
 | `enable [--every HOURS]` / `enable --remove` | periodic collection and dashboard run by the system, even with the tools closed |
 | `auto` | called by the plugin hooks: greets and starts the background round |
 | `run` | the background round: collection, dashboard, analysis if due |
@@ -140,6 +143,10 @@ Types: `work`, `revision`, `extra` (outside the deliverables), `fix` and `not bi
 | `--withholding no` | the client does not withhold tax (Italy) |
 | `--folder PATH` | sessions opened in there go to this job; can be repeated |
 | `--word TEXT` | the same for chats with that word in the title; can be repeated |
+| `--shared yes\|no\|NAME` | share the hours with your colleagues; with a name if they call the job differently |
+| `--person NAME --rate N` | rate of one person on this job |
+| `--lead yes\|no` | who holds the quote of a shared job; if not given, whoever wrote price, planned hours or value of the deliverables |
+| `--shared-folder PATH` | folder for the colleagues of this job only |
 | `--logo FILE`, `--business TEXT`, `--contacts TEXT` | letterhead different from the general one |
 | `--delete` | remove the settings, not the hours |
 
@@ -154,6 +161,8 @@ Types: `work`, `revision`, `extra` (outside the deliverables), `fix` and `not bi
 | `contacts` | | address, email, tax number: lines separated by `\|` |
 | `logo` | | PNG, JPG, SVG, WebP or GIF file up to 2 MB; `no` to remove it |
 | `color` | #0f5c6e | colour of titles and dashboard, adjusted when needed to stay readable |
+| `person` | | your name, as your colleagues see it on shared jobs |
+| `shared_folder` | | folder you already share with them (OneDrive, Dropbox, Google Drive, network drive); `no` to remove it |
 | `basis` | hours | pricing basis of new jobs |
 | `rate` | 0 | amount per hour |
 | `currency` | € | symbol or code: `$`, `£`, `CHF`, `R$` |

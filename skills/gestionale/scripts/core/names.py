@@ -16,7 +16,7 @@ COMMANDS = {
     "riepilogo": "summary", "giornate": "days", "sessioni": "sessions", "assegna": "assign", "registra": "log",
     "spesa": "expense", "voci": "entries", "elimina": "delete", "revisione": "revision", "descrivi": "describe",
     "prezzo": "price", "consuntivo": "review", "offerta": "quote", "rendiconto": "statement", "fattura": "invoice",
-    "fatturato": "invoiced", "incasso": "received", "pc": "computer", "token": "tokens", "importa": "import", "evento": "event",
+    "fatturato": "invoiced", "incasso": "received", "pc": "computer", "token": "tokens", "gruppo": "team", "importa": "import", "evento": "event",
 }  # fmt: skip
 
 OPTIONS = {
@@ -36,11 +36,13 @@ OPTIONS = {
     "--importo": "--amount", "--spese": "--expenses", "--numero": "--number", "--fino-a": "--until",
     "--strumento": "--tool", "--sessione": "--session", "--lingua": "--language", "--modello": "--template",
     "--carica": "--load", "--saldo": "--final", "--pc": "--computer", "--ore": "--hours",
-    "--usato": "--used", "--riparte": "--resets",
+    "--usato": "--used", "--riparte": "--resets", "--condivisa": "--shared", "--persona": "--person",
+    "--cartella-comune": "--shared-folder", "--capofila": "--lead", "--esporta": "--export",
 }  # fmt: skip
 
 SETTINGS = {
     "lingua": "language", "studio": "business", "recapiti": "contacts", "logo": "logo", "colore": "color",
+    "persona": "person", "cartella_comune": "shared_folder",
     "criterio": "basis", "tariffa": "rate", "valuta": "currency", "pausa_max_min": "max_break_min",
     "presidio_max_min": "max_watch_min", "margine_min": "margin_min", "arrotonda_min": "round_min",
     "abbonamenti_mensili": "monthly_subscriptions", "addebita_ia": "charge_ai", "pc_prezzo": "pc_price", "pc_ore_vita": "pc_life_hours",
@@ -51,7 +53,7 @@ SETTINGS = {
     # Solo della commessa.
     "cliente": "client", "stato": "status", "scadenza": "deadline", "prezzo": "price",
     "ore_previste": "planned_hours", "revisioni_incluse": "included_revisions", "interno": "internal",
-    "cartelle": "folders", "parole": "words",
+    "cartelle": "folders", "parole": "words", "condivisa": "shared", "tariffe": "person_rates", "capofila": "lead",
 }  # fmt: skip
 
 # Valori salvati nei dati, con il testo inglese da tradurre quando si mostrano.
@@ -106,6 +108,10 @@ FIELDS = {
     "token_massimo": "tokens_high", "ore_con_token": "hours_with_tokens", "ore_senza_token": "hours_without_tokens", "quota": "share",
     "quota_mese": "share_of_a_month", "mesi": "months", "mese": "month", "limiti": "limits", "piani": "plans", "previsione": "forecast",
     "strumento": "tool", "giorni": "window_days", "usato": "used_percent", "riparte": "resets", "letto": "read_on", "commesse": "job_count",
+    "persone": "people", "persona": "person", "io": "me", "strumenti": "tools", "ore_settimana": "week_hours", "ultimo_giorno": "last_day",
+    "aggiornato": "updated", "condivisa": "shared", "nome_comune": "common_name", "cartella_comune": "shared_folder", "raggiungibile": "reachable",
+    "tariffa_media": "average_rate", "per_tariffa": "by_rate", "valore_ore": "hours_value", "valore_extra": "extra_value",
+    "valore_revisioni": "revisions_value", "regole_diverse": "different_rules", "preventivo_di": "quote_held_by",
 }  # fmt: skip
 
 CODED = ("stato", "um", "criterio", "tipo", "origine", "esiti")

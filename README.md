@@ -76,6 +76,7 @@ Ask in your own words:
 - "How much did I use the computer this month?"
 - "How much of my subscription did the Smith bridge take?"
 - "How many tokens will a 20-hour job use?"
+- "I am doing the Smith bridge with Luke: who has done what, and how do we split the fee?"
 
 All commands are in [commands.md](skills/gestionale/references/commands.md). They also work without AI: `python skills/gestionale/scripts/gestionale.py dashboard --open`.
 
@@ -112,6 +113,31 @@ When a job goes over, Gestionale tells you which of the two happened:
 - **Over budget**: the hours in excess come from revisions, extras and fixes that were not in the quote.
 
 It warns you at 80% of the hours, while there is still time to talk to the client. If the amount is known only at the end, record the payment and see what the job really yielded. After two finished jobs it also tells you how much to correct your estimates. Just ask: "did I go over, or was my quote wrong?".
+
+## One quote, more people
+
+You work with Claude, your colleague with GPT, and the client has received one quote. Each of you installs Gestionale on your own computer, and the job adds up the work of both:
+
+```text
+set person "Luke"                  # how your colleagues should see you
+set shared_folder "D:/OneDrive/Studio"   # a folder you already share
+job "Smith bridge" --shared yes    # only the jobs you choose
+team "Smith bridge"                # who did what, and the share of each
+```
+
+| Person | Tools | Hours | Share | Fee |
+|---|---|---|---|---|
+| Anna | Claude Code | 14 | 68% | 2,730.77 |
+| Luke | Codex | 11 | 32% | 1,269.23 |
+
+- **Hours are counted with the same rules whatever the AI**, so they can be compared. Tokens of different providers cannot, and never enter the split.
+- **Planned hours and over-budget warnings look at everyone.** If the quote is for 30 hours, 14 of yours and 11 of Luke's leave 5.
+- **The fee is split by what was done**: each deliverable goes to those who worked on it, in proportion to their hours. With the `hours` basis the value of the hours counts. `job "Smith bridge" --person Luke --rate 45` gives a person a rate of their own.
+- **Only one of you holds the quote.** In the register of the others only their own hours are to be invoiced.
+
+No shared folder? `team "Smith bridge" --export FILE` writes a file to send, and `import FILE` adds it. If your colleague uses ChatGPT in the browser, they import the exported chats into their own Gestionale. If they do not want it at all, log their hours: `log "Smith bridge" 3 --person Luke --activity "Drawings"`.
+
+The file contains the totals of each day, never requests, notes, clients, rates or amounts.
 
 ## The computer is a cost too
 
@@ -182,7 +208,7 @@ For comparison, a single message in an empty project sends about 10,000 tokens w
 - **Monthly cap**: 50,000 tokens, then it stops until the next month. Change it with `set monthly_tokens 20000`.
 - **No AI at all**: "turn off the automatic analysis", or `set analysis no`. Hours and activities are still recognised from the clues.
 - **Another model**: `set analysis_model NAME`.
-- When you ask the assistant something about your jobs, it reads about 1,400 tokens of instructions, as with any skill.
+- When you ask the assistant something about your jobs, it reads about 1,600 tokens of instructions, as with any skill.
 
 ## Data and privacy
 
@@ -192,6 +218,7 @@ For comparison, a single message in an empty project sends about 10,000 tokens w
 - **What it can do**: only answer with a text, which the program checks. It runs without tools and cannot change anything.
 - **What is saved**: for each request the time, the first 160 characters, the folder, the branch and the names of the files touched. They appear in the dashboard and in the internal sheet, never in documents for the client.
 - **Percentage of the plan**: a few times a day the program runs the `/usage` command of your Claude Code, which does not involve the model. `set limits no` turns it off.
+- **Shared jobs**: only for the jobs you choose, a file with the totals of each day goes into the folder you share with your colleagues. Nothing goes through our servers: there are none.
 - **You can delete everything** at any time: remove the `.gestionale` folder. Details are in the [privacy page](PRIVACY.md).
 - Back up `.gestionale`: your invoices rest on it. Do not upload it to a public repository. To move it set the `GESTIONALE_HOME` variable.
 

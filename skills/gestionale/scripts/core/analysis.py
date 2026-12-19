@@ -223,7 +223,7 @@ def apply_answer(entries: dict, batch: dict, answer: dict) -> dict:
     facts = answer.get("facts") if isinstance(answer.get("facts"), list) else []
     for fact in facts:
         if isinstance(fact, dict) and str(fact.get("text")).isdigit() and 1 <= int(fact["text"]) <= len(batch["testi"]):
-            counts["proposte"] += _store_proposal(entries, batch["testi"][int(fact["text"]) - 1], fact)
+            counts["proposte"] += store_proposal(entries, batch["testi"][int(fact["text"]) - 1], fact)
     return counts
 
 
@@ -236,7 +236,7 @@ def _store_activity(entries: dict, project: str, name: str) -> None:
     entries["prodotti"][project] = card
 
 
-def _store_proposal(entries: dict, source: dict, fact: dict) -> int:
+def store_proposal(entries: dict, source: dict, fact: dict) -> int:
     project = source["commessa"]
     kind = PROPOSALS.get(_clean(fact.get("type"), 20).lower())
     value = _clean(fact.get("value"), 160)
