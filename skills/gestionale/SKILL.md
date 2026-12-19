@@ -3,7 +3,7 @@ name: gestionale
 description: Tracks jobs, activities and hours of work done with AI, and prepares quotes, work statements and invoices. Use when the user asks how many hours were spent, how much to charge or invoice, what to confirm, for the job dashboard, a quote or a statement, or to log hours, expenses or client revisions. Any language (commesse, ore, offerta, rendiconto, fattura).
 license: MIT
 metadata:
-  version: "0.7.0"
+  version: "0.7.1"
 ---
 
 # Gestionale

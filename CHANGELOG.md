@@ -2,6 +2,18 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com) and versions follow [Semantic Versioning](https://semver.org).
 
+## [0.7.1] - 2026-12-19
+
+### Added
+- A [privacy page](PRIVACY.md), in English and Italian: what is read, what is saved, what is passed to the AI program and how to delete it.
+
+### Changed
+- New dashboard pictures, with the planned hours and the computer costs.
+- The listing icon is where plugin directories look for it.
+
+### Fixed
+- In the dashboard the number of completed deliverables no longer breaks over two lines.
+
 ## [0.7.0] - 2026-12-19
 
 ### Added
@@ -58,6 +70,7 @@ First public release.
 - Automatic analysis with proposals to confirm, daily greeting, periodic job run by the system.
 - Logs of GitHub Copilot CLI, Qwen Code, Kimi Code and OpenCode, besides Claude Code, Codex and Gemini CLI.
 
+[0.7.1]: https://github.com/DomenicoGaudioso/gestionale/releases/tag/v0.7.1
 [0.7.0]: https://github.com/DomenicoGaudioso/gestionale/releases/tag/v0.7.0
 [0.6.0]: https://github.com/DomenicoGaudioso/gestionale/releases/tag/v0.6.0
 [0.5.0]: https://github.com/DomenicoGaudioso/gestionale/releases/tag/v0.5.0

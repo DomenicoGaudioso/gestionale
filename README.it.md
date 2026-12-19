@@ -71,6 +71,9 @@ Chiedi a parole tue:
 - «Quello di ieri era per il sito nuovo, non per il muro»
 - «Apri il cruscotto»
 - «Quanto mi resta da fatturare?»
+- «Ho sforato o avevo sbagliato il preventivo?»
+- «Per la perizia mi hanno pagato 700 euro, è il saldo»
+- «Quanto ho usato il computer questo mese?»
 
 Tutti i comandi sono in [comandi.md](docs/it/comandi.md). Funzionano anche senza IA: `python skills/gestionale/scripts/gestionale.py cruscotto --apri`.
 
@@ -151,7 +154,7 @@ L'IA serve solo per due cose: dare un nome chiaro a un lavoro mai visto prima, e
 | Giornata tipica: 3 lavori nuovi, 2 richieste da controllare | circa 950 | circa 1.300 | circa 700 |
 | Primo giorno: 40 lavori, 12 richieste | circa 2.700 | circa 3.100 | circa 2.500 |
 
-Per confronto, un solo messaggio in un progetto vuoto invia circa 10.000 token con gli stessi strumenti. Sono stime a 4 caratteri per token, fatte su ciò che la versione 0.5.0 invia davvero; il tuo consumo reale è in `stato`.
+Per confronto, un solo messaggio in un progetto vuoto invia circa 10.000 token con gli stessi strumenti. Sono stime a 4 caratteri per token, fatte su ciò che il programma invia davvero; il tuo consumo reale è in `stato`.
 
 - **Tetto mensile**: 50.000 token, poi si ferma fino al mese dopo. Si cambia con `imposta token_al_mese 20000`.
 - **Senza IA**: «spegni l'analisi automatica», oppure `imposta analisi no`. Ore e attività continuano a essere riconosciute dagli indizi.
@@ -164,7 +167,8 @@ Per confronto, un solo messaggio in un progetto vuoto invia circa 10.000 token c
 - **L'analisi automatica usa il tuo abbonamento.** Ogni richiesta torna solo allo strumento che l'ha ricevuta: quelle fatte a Claude a Claude, quelle fatte a Codex a Codex. Se scegli `analisi_con`, vanno tutte allo strumento scelto.
 - **Cosa legge l'analisi**: per ogni lavoro nuovo, l'inizio di due richieste e i nomi di tre file; i primi 160 caratteri delle richieste che sembrano citare un cliente, una data o un importo; i nomi di commesse e attività. Mai il contenuto dei file.
 - **Cosa può fare**: solo rispondere con un testo, che il programma controlla. Parte senza strumenti e non può modificare nulla.
-- **Cosa viene salvato**: per ogni richiesta i primi 160 caratteri e i file toccati. Compaiono nel cruscotto e nella scheda interna, mai nei documenti per il cliente.
+- **Cosa viene salvato**: per ogni richiesta l'orario, i primi 160 caratteri, la cartella, il ramo e i nomi dei file toccati. Compaiono nel cruscotto e nella scheda interna, mai nei documenti per il cliente.
+- **Puoi cancellare tutto** quando vuoi: basta togliere la cartella `.gestionale`. I dettagli sono nella [pagina sulla privacy](PRIVACY.md#in-italiano).
 - Fai una copia di `.gestionale`: è la base delle tue fatture. Non caricarla in una repo pubblica. Per spostarla imposta la variabile `GESTIONALE_HOME`.
 
 ## Contribuire

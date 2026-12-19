@@ -71,6 +71,9 @@ Ask in your own words:
 - "Yesterday's work was for the new site, not for the wall"
 - "Open the dashboard"
 - "How much is left to invoice?"
+- "Did I go over, or was my quote wrong?"
+- "They paid me 700 for the survey, that is the final payment"
+- "How much did I use the computer this month?"
 
 All commands are in [commands.md](skills/gestionale/references/commands.md). They also work without AI: `python skills/gestionale/scripts/gestionale.py dashboard --open`.
 
@@ -151,7 +154,7 @@ AI is needed for two things only: giving a clear name to a piece of work never s
 | Typical day: 3 new pieces of work, 2 requests to check | about 950 | about 1,300 | about 700 |
 | First day: 40 pieces of work, 12 requests | about 2,700 | about 3,100 | about 2,500 |
 
-For comparison, a single message in an empty project sends about 10,000 tokens with the same tools. These are estimates at 4 characters per token, taken on what version 0.5.0 actually sends; your real figure is in `status`.
+For comparison, a single message in an empty project sends about 10,000 tokens with the same tools. These are estimates at 4 characters per token, taken on what the program actually sends; your real figure is in `status`.
 
 - **Monthly cap**: 50,000 tokens, then it stops until the next month. Change it with `set monthly_tokens 20000`.
 - **No AI at all**: "turn off the automatic analysis", or `set analysis no`. Hours and activities are still recognised from the clues.
@@ -164,7 +167,8 @@ For comparison, a single message in an empty project sends about 10,000 tokens w
 - **The automatic analysis uses your subscription.** Each request goes back only to the tool that received it: those made to Claude to Claude, those made to Codex to Codex. If you choose `analysis_with`, they all go to the chosen tool.
 - **What the analysis reads**: for each new piece of work, the start of two requests and the names of three files; the first 160 characters of the requests that seem to mention a client, a date or an amount; the names of jobs and activities. Never the contents of the files.
 - **What it can do**: only answer with a text, which the program checks. It runs without tools and cannot change anything.
-- **What is saved**: for each request the first 160 characters and the files touched. They appear in the dashboard and in the internal sheet, never in documents for the client.
+- **What is saved**: for each request the time, the first 160 characters, the folder, the branch and the names of the files touched. They appear in the dashboard and in the internal sheet, never in documents for the client.
+- **You can delete everything** at any time: remove the `.gestionale` folder. Details are in the [privacy page](PRIVACY.md).
 - Back up `.gestionale`: your invoices rest on it. Do not upload it to a public repository. To move it set the `GESTIONALE_HOME` variable.
 
 ## Contributing
