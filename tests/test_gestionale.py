@@ -1851,7 +1851,7 @@ class Team(unittest.TestCase):
 
     def test_only_totals_are_shared(self):
         self.share()
-        self.run_as("luca", "commessa", "ponte-rossi", "--cliente", "Impresa Verdi", "--tariffa", "77")
+        self.run_as("luca", "commessa", "ponte-rossi", "--cliente", "Impresa Verdi", "--tariffa", "7773")
         self.run_as("luca", "registra", "ponte-rossi", "1", "--nota", "telefonata riservata")
         files = list(self.common.rglob("*"))
         self.assertEqual(len([path for path in files if path.is_file()]), 2)
@@ -1859,8 +1859,15 @@ class Team(unittest.TestCase):
         for path in files:
             if path.is_file():
                 text = path.read_text(encoding="utf-8")
-                for private in ("segreto", "riservata", "Verdi", "4000", "77", ".dxf", "/lavori", "/home"):
+                content = json.loads(text)
+                # Il codice del computer è casuale: può contenere qualsiasi cifra.
+                text = text.replace(content["computer"], "")
+                for private in ("segreto", "riservata", "Verdi", "4000", "7773", ".dxf", "/lavori", "/home"):
                     self.assertNotIn(private, text)
+                allowed = {"programma", "formato", "persona", "computer", "commessa", "aggiornato", "regole", "preventivo", "ore_previste", "scadenza", "giornate", "consegnate"}
+                self.assertEqual(set(content) - allowed, set())
+                fields = {"data", "tipo", "revisione", "ore", "ore_ia_sola", "richieste", "strumenti", "attivita"}
+                self.assertEqual({key for row in content["giornate"] for key in row}, fields)
 
     def test_who_does_not_hold_the_quote_invoices_only_his_hours(self):
         self.share()
