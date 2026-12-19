@@ -1537,7 +1537,7 @@ class CommandLine(unittest.TestCase):
         for session_record in store["sessioni"].values():
             for turn in session_record["turni"]:
                 turn[3] = 5
-        store["sessioni"]["sparita"] = json.loads(json.dumps(next(iter(store["sessioni"].values()))).replace("CAP", "Vecchia"))
+        store["sessioni"]["sparita"] = json.loads(json.dumps(store["sessioni"]["CAP"]).replace("CAP", "Vecchia"))
         for turn in store["sessioni"]["sparita"]["turni"]:
             turn[0] -= 90 * 86_400_000
             turn[1] -= 90 * 86_400_000
