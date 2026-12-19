@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .base import ACTIVITY, AUTOMATIC, HUMAN, build_session, read_jsonl, to_ms
+from .base import ACTIVITY, AUTOMATIC, HUMAN, build_session, count, read_jsonl, to_ms
 
 NAME = "Gemini CLI"
 
@@ -66,6 +66,12 @@ def _files_touched(record: dict) -> dict:
     return hints
 
 
+def _tokens_of(usage: dict) -> list:
+    """Gemini comprende nei token letti anche quelli riletti, e conta a parte il ragionamento."""
+    read, again, tools, answer, thoughts = count(*(usage.get(key) for key in ("input", "cached", "tool", "output", "thoughts")))
+    return [max(0, read - again) + tools, again, answer + thoughts]
+
+
 def read_file(path: Path) -> list:
     if path.suffix == ".jsonl":
         records = list(read_jsonl(path))
@@ -97,7 +103,6 @@ def read_file(path: Path) -> list:
                 continue
             events.append((moment, AUTOMATIC if automatic else HUMAN, text, 0))
             continue
-        tokens = (record.get("tokens") or {}).get("output") or 0
-        events.append((moment, ACTIVITY, "", tokens, _files_touched(record)))
+        events.append((moment, ACTIVITY, "", _tokens_of(record.get("tokens") or {}), _files_touched(record)))
     session = build_session(session_id, NAME, _working_folder(path), title, events)
     return [session] if session else []

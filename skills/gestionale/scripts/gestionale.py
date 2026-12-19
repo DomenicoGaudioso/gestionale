@@ -32,10 +32,12 @@ from core import (  # noqa: E402
     dashboard,
     evidence,
     i18n,
+    limits,
     pricing,
     product,
     report,
     storage,
+    tokens,
 )
 from core import hours as hr  # noqa: E402
 from core import names as terms  # noqa: E402
@@ -56,6 +58,13 @@ def parse_day(text: str) -> date:
     if value:
         return value
     raise argparse.ArgumentTypeError(t("invalid date: {text} (use 2026-12-18, today or yesterday)", text=text))
+
+
+def parse_moment(text: str) -> datetime:
+    try:
+        return datetime.fromisoformat(text.strip().replace(" ", "T"))
+    except ValueError:
+        return datetime.combine(parse_day(text), datetime.min.time())
 
 
 def parse_number(text: str) -> float:
@@ -225,6 +234,7 @@ def command_lavora(_options) -> None:
         return
     try:
         workspace = Workspace()
+        limits.refresh(workspace.store, workspace.config, limits.IN_BACKGROUND)
         workspace.write_dashboard()
         if workspace.config["analisi"]:
             outcome = analysis.run(workspace.store, workspace.entries, workspace.config)
@@ -1307,6 +1317,175 @@ def command_pc(options) -> None:
         print(t("To count every cost: {list}.", list=commands))
 
 
+def command_token(options) -> None:
+    """Token e parte dell'abbonamento di ogni commessa, e quanto serve per un lavoro nuovo."""
+    workspace = Workspace(refresh=not options.fermo)
+    if options.usato is not None:
+        _save_limit(workspace, options)
+        return
+    config = workspace.config
+    if not options.fermo:
+        limits.refresh(workspace.store, config, limits.ON_REQUEST)
+    known = limits.readings(workspace.store)
+    plans = tokens.capacity(workspace.store, known)
+    start, end = period_of(options)
+    days = hr.in_period(workspace.days, start, end)
+    wanted = workspace.resolve(options.commessa) if options.commessa else ""
+    found = []
+    for name in sorted({item.project for item in days}):
+        owned = [item for item in days if item.project == name]
+        totals = tokens.totals(owned)
+        if (wanted and name != wanted) or not totals["token"]:
+            continue
+        found.append(
+            {
+                "progetto": name,
+                **totals,
+                "quota": tokens.share_of(days, name),
+                "mesi": [{"mese": f"{year}-{month:02d}", "quota": share} for (year, month), share in tokens.shares(workspace.days, name, start, end).items()],
+                "quota_ia": pricing.ai_share(workspace.days, config, name, start, end),
+                "limiti": tokens.limits_taken(owned, plans),
+                "attivita": tokens.by_activity(owned),
+            }
+        )
+    found.sort(key=lambda item: -item["quota"])
+    hours = options.ore or (_hours_left(workspace, wanted) if wanted else None)
+    ahead = tokens.forecast(workspace.days, plans, hours, wanted) if hours else None
+    if options.json:
+        listed = [
+            {"strumento": tool, "giorni": round(minutes / 1440), "usato": percent, "riparte": datetime.fromtimestamp(ends / 1000), "letto": datetime.fromtimestamp(moment / 1000)}
+            for tool, readings in sorted(known.items())
+            for minutes, percent, ends, moment in readings[-1:]
+        ]
+        for item in found:
+            del item["peso"]
+        print_json(_rounded({"dal": start, "al": end, "progetti": found, "piani": listed, "previsione": ahead}))
+        return
+    if not found and not ahead:
+        print(t("No tokens recorded in this period."))
+    elif wanted:
+        for item in found:
+            _print_job_tokens(item, plans, config)
+    elif found:
+        _print_tokens(found, plans)
+    unknown = tokens.totals([item for item in days if not wanted or item.project == wanted])["ore_senza_token"]
+    if found and unknown >= 0.5:
+        print(t("\n{hours} hours have no token count: chats, other tools or older logs.", hours=number(unknown, 1)))
+    _print_limits(known, plans, days)
+    if ahead:
+        _print_forecast(ahead, wanted if not options.ore else "", config, plans)
+    elif hours:
+        print(t("\nNot enough work recorded yet for a forecast: at least one job with an hour of AI work is needed."))
+
+
+def _rounded(content):
+    """Le stime non meritano dieci decimali."""
+    if isinstance(content, float):
+        return round(content) if content >= 1000 else round(content, 4)
+    if isinstance(content, dict):
+        return {key: _rounded(value) for key, value in content.items()}
+    return [_rounded(value) for value in content] if isinstance(content, list) else content
+
+
+def _save_limit(workspace: Workspace, options) -> None:
+    """La percentuale copiata dall'utente, per gli strumenti che non la scrivono da soli."""
+    if not options.riparte:
+        raise GestionaleError(t("Also say when the limit resets: {command}.", command=terms.command("token --usato 62 --riparte 2026-12-23")))
+    names = sorted({session["strumento"] for session in workspace.store["sessioni"].values()} | {limits.CLAUDE})
+    wanted = (options.strumento or limits.CLAUDE).lower()
+    tool = next((name for name in names if wanted in name.lower()), "")
+    if not tool:
+        raise GestionaleError(t("\"{text}\" is not one of: {list}", text=options.strumento, list=", ".join(names)))
+    now = datetime.now()
+    if not 0 <= options.usato <= 100 or not now < options.riparte <= now + timedelta(days=32):
+        raise GestionaleError(t("The percentage goes from 0 to 100, and the reset must be in the coming weeks."))
+    limits.save(tool, [limits.WEEK, options.usato, int(options.riparte.timestamp() * 1000), int(now.timestamp() * 1000)])
+    print(t("Saved: {tool}, {percent}% of the weekly limit used.", tool=tool, percent=i18n.quantity(options.usato)))
+
+
+def _hours_left(workspace: Workspace, project: str) -> float | None:
+    """Le ore che mancano a una commessa aperta, se ha una stima."""
+    settings = storage.project_settings(workspace.config, project)
+    if settings["stato"] == "conclusa" or not settings["ore_previste"]:
+        return None
+    left = settings["ore_previste"] - pricing.review(workspace.days, workspace.entries, workspace.config, project)["ore_usate"]
+    return round(left, 2) if left > 0.25 else None
+
+
+def _percent(share: float) -> str:
+    return f"{number(share * 100, 0 if share >= 0.0995 or not share else 1)}%"
+
+
+def _pace(item: dict) -> str:
+    return i18n.compact(item["token_per_ora"]) if item["token_per_ora"] else "—"
+
+
+def _print_tokens(found: list, plans: dict) -> None:
+    tools = [tool for tool in plans if any(tool in item["limiti"] for item in found)]
+    headers = [t("Job"), t("Tokens"), t("Written by the AI"), t("Per hour"), t("Share"), *(dashboard.limit_share(plans[tool]["minuti"], tool) for tool in tools)]
+    rows = [
+        [
+            terms.show(item["progetto"]),
+            i18n.compact(item["token"]),
+            i18n.compact(item["token_scritti"]),
+            _pace(item),
+            _percent(item["quota"]),
+            *(_percent(item["limiti"][tool]) if tool in item["limiti"] else "—" for tool in tools),
+        ]
+        for item in found
+    ]
+    print_table(headers, rows, right=tuple(range(1, len(headers))))
+
+
+def _print_job_tokens(item: dict, plans: dict, config: dict) -> None:
+    print(f"{terms.show(item['progetto'])}\n")
+    print(t("Tokens: {all}, of which {written} written by the AI", all=i18n.compact(item["token"]), written=i18n.compact(item["token_scritti"])))
+    print(t("Per hour of work: {n}", n=_pace(item)))
+    months = ", ".join(f"{part['mese'][5:]}/{part['mese'][:4]} {_percent(part['quota'])}" for part in item["mesi"])
+    amount = f" = {report.euro(item['quota_ia'], config)}" if item["quota_ia"] else ""
+    print(t("Share of your AI use, month by month: {list}{amount}", list=months, amount=amount))
+    for tool, share in item["limiti"].items():
+        print(f"{dashboard.limit_share(plans[tool]['minuti'], tool)}: {_percent(share)}")
+    print()
+    rows = [[terms.show(row["nome"]), i18n.compact(row["token"]), _percent(row["quota"])] for row in item["attivita"][:12]]
+    print_table([t("Activity"), t("Tokens"), t("Share")], rows, right=(1, 2))
+
+
+def _print_limits(known: dict, plans: dict, days: list) -> None:
+    now = datetime.now().timestamp() * 1000
+    lines = []
+    for tool, readings in sorted(known.items()):
+        minutes, percent, ends, _moment = readings[-1]
+        if ends > now:
+            reset = i18n.show_moment(datetime.fromtimestamp(ends / 1000))
+            lines.append(t("{limit}: {percent}%, until {date}", limit=dashboard.limit_name(minutes, tool), percent=i18n.quantity(round(percent)), date=reset))
+    if lines:
+        print("\n" + t("Plan used so far by all your work") + "\n" + "\n".join(lines))
+    missing = [tool for tool in tokens.by_tool(days) if tool not in plans]
+    if missing:
+        command = terms.command("token --usato 62 --riparte 2026-12-23")
+        print(t("\nPercentage of the plan not known for: {list}. If the tool shows it, save it with {command}.", list=", ".join(missing), command=command))
+
+
+def _print_forecast(ahead: dict, finishing: str, config: dict, plans: dict) -> None:
+    hours = i18n.quantity(round(ahead["ore"], 1))
+    print("\n" + (t("To finish, with {hours} hours left of those planned", hours=hours) if finishing else t("Forecast for {hours} hours of work", hours=hours)))
+    line = t("Tokens: about {n}", n=i18n.compact(ahead["token"]))
+    if ahead["token_minimo"] is not None:
+        line += t(", from {low} to {high} depending on the job", low=i18n.compact(ahead["token_minimo"]), high=i18n.compact(ahead["token_massimo"]))
+    print(line)
+    for tool, share in ahead["limiti"].items():
+        print(f"{dashboard.limit_share(plans[tool]['minuti'], tool)}: {_percent(share)}")
+    if ahead["quota_mese"]:
+        cost = ahead["quota_mese"] * config["abbonamenti_mensili"]
+        amount = f" = {report.euro(cost, config)}" if cost else ""
+        print(t("Share of a month of your usual AI use: {percent}{amount}", percent=_percent(ahead["quota_mese"]), amount=amount))
+    if ahead["progetto"]:
+        print(t("Worked out from what this job has used so far."))
+    else:
+        print(i18n.plural("Worked out from what 1 job has used so far.", "Worked out from what {n} jobs have used so far.", ahead["commesse"]))
+
+
 def command_prezzo(options) -> None:
     workspace = Workspace(refresh=not options.fermo)
     config = workspace.config
@@ -1728,6 +1907,15 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--json", action="store_true")
     with_period(sub)
 
+    sub = add("token", command_token, t("Tokens and share of the subscription by job, and how much new work will take"))
+    sub.add_argument("commessa", nargs="?")
+    sub.add_argument("--ore", type=parse_hours, help=t("forecast for this many hours of work"))
+    sub.add_argument("--usato", type=parse_number, help=t("percentage of the weekly limit used, as the tool shows it"))
+    sub.add_argument("--riparte", type=parse_moment, help=t("when that limit resets: 2026-12-23 or 2026-12-23T10:00"))
+    sub.add_argument("--strumento")
+    sub.add_argument("--json", action="store_true")
+    with_period(sub)
+
     sub = add("giornate", command_giornate, t("Hours day by day"))
     sub.add_argument("--commessa")
     with_period(sub)
@@ -1854,6 +2042,7 @@ def main(arguments: list | None = None) -> int:
     except BrokenPipeError:
         # Chi leggeva l'uscita ne voleva solo l'inizio, per esempio con `head`.
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+    analysis.remember_program()
     quiet = ("evento", "cruscotto", "stato", "automatico", "lavora", "attiva")
     if options.comando not in quiet and not getattr(options, "silenzioso", False):
         refresh_dashboard()

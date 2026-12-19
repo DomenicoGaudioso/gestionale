@@ -133,6 +133,13 @@ def quantity(value: float) -> str:
     return f"{value:g}".replace(".", _format("decimal"))
 
 
+def compact(value: float) -> str:
+    """Numeri grandi in breve: 48,2 M, 610 k."""
+    if value >= 999_500:
+        return f"{number(value / 1e6, 1 if value < 99_950_000 else 0)} M"
+    return f"{number(value / 1e3, 0)} k" if value >= 1000 else number(value, 0)
+
+
 def money(value: float, currency: str) -> str:
     amount = number(value)
     if currency == "R$":

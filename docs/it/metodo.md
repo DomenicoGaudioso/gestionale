@@ -97,7 +97,31 @@ Le **ore fatturabili** sono arrotondate al quarto d'ora più vicino per giornata
 
 ## Quota degli abbonamenti
 
-Il costo mensile si divide fra tutte le commesse, interne comprese, in proporzione alle ore passate con l'IA in quel mese. Per il mese in corso si conta solo la parte maturata.
+Il costo mensile si divide fra tutte le commesse, interne comprese, in proporzione ai token usati in quel mese. Per il mese in corso si conta solo la parte maturata.
+
+I token non sono tutti uguali, quindi si pesano con le proporzioni dei listini pubblici: letti per la prima volta 1, riletti dalla memoria della conversazione 0,1, scritti 5.
+
+Esempio: la commessa A ha 200.000 token nuovi, 4.000.000 riletti e 40.000 scritti: 200 + 400 + 200 = 800 mila. La commessa B pesa 200 mila. A si è presa l'80% del mese: con 100 € di abbonamenti, 80 €.
+
+Il lavoro senza conteggio dei token, come le chat importate, si stima dalle ore, al ritmo medio del mese. Se non si conosce nessun token, si divide secondo le ore.
+
+## Percentuale dell'abbonamento
+
+Claude Code e Codex dichiarano quanto del limite settimanale è usato: Codex nei suoi registri, Claude Code con il comando `/usage`. Il confronto con i token usati negli stessi giorni dice quanto vale il limite intero e quanta parte se n'è presa ogni commessa.
+
+Esempio: è usato il 40% e il lavoro della settimana pesa 1.000 mila. Il limite intero vale 2.500 mila, e la commessa A si è presa il 32% di uno. Oltre il 100% la commessa ha preso più di una settimana.
+
+- È una stima: nessun fornitore pubblica come conta, e i modelli pesano in modo diverso.
+- Se usi lo stesso abbonamento anche altrove, nelle chat o su un altro computer, parte della percentuale è loro, e i valori delle commesse risultano alti.
+- Usa le ultime quattro settimane lette, e parte da un 3% usato, perché gli strumenti arrotondano ai numeri interi.
+
+## Previsione
+
+Token per ora delle commesse passate × ore di quella nuova. Una commessa con almeno tre ore sue si prevede al suo stesso ritmo. Minimo e massimo vengono dalle singole commesse; da cinque in su si lasciano fuori i due estremi.
+
+La parte di un mese confronta la previsione con il tuo uso abituale: la media degli ultimi tre mesi, quando c'è almeno una settimana di lavoro.
+
+I token si contano dalla versione 0.8, e prima fin dove arrivano i registri ancora sul computer: Claude Code di norma li tiene 30 giorni. Copilot dichiara i token letti solo alla chiusura della sessione.
 
 ## Costi del computer
 

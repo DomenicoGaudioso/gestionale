@@ -5,11 +5,15 @@ Ogni adattatore traduce i registri del suo strumento in una lista di eventi:
     (istante_ms, tipo, testo, token)
     (istante_ms, tipo, testo, token, {"scritti": [...], "letti": [...], "ramo": "..."})
 
+I token sono tre numeri, [nuovi, riletti, scritti]: ciò che l'IA ha letto per la prima volta, ciò che
+ha riletto dalla memoria della conversazione e ciò che ha scritto. Zero se lo strumento non li dice.
+
 Il quinto elemento è facoltativo: dice quali file sono stati toccati e su quale ramo,
 e serve a riconoscere da sole le attività. Il tipo è uno di:
     HUMAN     una richiesta scritta da una persona
     AUTOMATIC una richiesta partita da sola (script, agenti, attività pianificate)
     ACTIVITY  l'IA che lavora o risponde
+    SPENDING  solo token, di un agente secondario: il suo tempo cade già nel turno principale
 """
 
 from __future__ import annotations
@@ -22,6 +26,7 @@ from pathlib import Path
 HUMAN = "human"
 AUTOMATIC = "automatic"
 ACTIVITY = "activity"
+SPENDING = "spending"
 
 MINUTE = 60_000
 # Pausa oltre la quale l'IA non stava lavorando (attesa di un permesso, PC sospeso).
@@ -38,9 +43,11 @@ class Session:
     turns: list = field(default_factory=list)
     # Richieste scritte dalla persona: servono a capire il lavoro e non vengono mai salvate.
     requests: list = field(default_factory=list)
+    # Quanto del piano risultava usato, se lo strumento lo scrive: [minuti, percentuale, scadenza, letto].
+    limits: list = field(default_factory=list)
 
     def to_dict(self) -> dict:
-        return {
+        record = {
             "strumento": self.tool,
             "cartella": self.cwd,
             "radice": project_root(self.cwd),
@@ -48,6 +55,9 @@ class Session:
             "prima_richiesta": self.first_prompt,
             "turni": self.turns,
         }
+        if self.limits:
+            record["limiti"] = self.limits
+        return record
 
 
 def to_ms(value) -> int | None:
@@ -98,6 +108,11 @@ def shorten(text: str, limit: int = 90) -> str:
     return flat[: limit - 1].rstrip() + "…"
 
 
+def count(*amounts) -> list:
+    """Token nuovi, riletti e scritti, con zero al posto di ciò che manca o non è un numero."""
+    return [int(amount) if isinstance(amount, (int, float)) and amount > 0 else 0 for amount in amounts]
+
+
 TEXT_LIMIT = 160
 FILES_LIMIT = 8
 
@@ -110,12 +125,17 @@ def build_turns(events: list) -> list:
     turns = []
     current = None
     last = None
+    early = [0, 0, 0]
     for moment, kind, text, tokens, *rest in sorted(events, key=lambda item: item[0]):
+        if kind == SPENDING:
+            _add_tokens(current[3] if current else early, tokens)
+            continue
         starts_turn = kind == HUMAN or current is None
         if kind == AUTOMATIC and last is not None and moment - last > MINUTE:
             starts_turn = True
         if starts_turn:
-            current = [moment, moment, 0, 0, 1 if kind == HUMAN else 0, {}]
+            current = [moment, moment, 0, early, 1 if kind == HUMAN else 0, {}]
+            early = [0, 0, 0]
             if text:
                 current[5]["t"] = shorten(text, TEXT_LIMIT)
             turns.append(current)
@@ -124,7 +144,7 @@ def build_turns(events: list) -> list:
             if gap <= MACHINE_GAP:
                 current[2] += gap
             current[1] = moment
-        current[3] += tokens or 0
+        _add_tokens(current[3], tokens)
         if rest and rest[0]:
             _add_hints(current[5], rest[0])
         last = moment
@@ -133,7 +153,14 @@ def build_turns(events: list) -> list:
         read = turn[5].pop("letti", [])
         if read and "f" not in turn[5]:
             turn[5]["f"] = read
+        if not any(turn[3]):
+            turn[3] = 0
     return turns
+
+
+def _add_tokens(total: list, tokens) -> None:
+    for index, amount in enumerate(tokens or ()):
+        total[index] += amount
 
 
 def _add_hints(hints: dict, extra: dict) -> None:
@@ -147,7 +174,8 @@ def _add_hints(hints: dict, extra: dict) -> None:
 
 
 def build_session(session_id: str, tool: str, cwd: str, title: str, events: list) -> Session | None:
-    if not events:
+    turns = build_turns(events)
+    if not turns:
         return None
     first_prompt = ""
     for _moment, kind, text, *_rest in sorted(events, key=lambda item: item[0]):
@@ -160,7 +188,7 @@ def build_session(session_id: str, tool: str, cwd: str, title: str, events: list
         cwd=cwd,
         title=shorten(title),
         first_prompt=first_prompt,
-        turns=build_turns(events),
+        turns=turns,
         requests=[(item[0], item[2]) for item in events if item[1] == HUMAN and item[2]],
     )
 

@@ -9,11 +9,10 @@ Criteri:
 from __future__ import annotations
 
 import calendar
-from collections import defaultdict
 from datetime import date, timedelta
 
 from . import hours as hr
-from . import product
+from . import product, tokens
 from .i18n import number, quantity, t
 from .names import canonical
 from .storage import project_settings
@@ -41,25 +40,11 @@ def last_billed_day(entries: dict, project: str) -> date | None:
 
 
 def ai_share(days: list, config: dict, project: str, start: date | None, end: date | None) -> float:
-    """Quota degli abbonamenti: ogni mese si ripartisce in base alle ore passate con l'IA."""
+    """Quota degli abbonamenti: ogni mese si ripartisce in base ai token usati, o alle ore dove non si conoscono."""
     monthly = config["abbonamenti_mensili"]
     if not monthly:
         return 0.0
-    totals = defaultdict(float)
-    owned = defaultdict(float)
-    for item in days:
-        month = (item.day.year, item.day.month)
-        totals[month] += item.ms
-        if item.project != project:
-            continue
-        if (start and item.day < start) or (end and item.day > end):
-            continue
-        owned[month] += item.ms
-    share = 0.0
-    for month, amount in owned.items():
-        if totals[month] > 0:
-            share += _accrued(monthly, month) * amount / totals[month]
-    return money(share)
+    return money(sum(_accrued(monthly, month) * share for month, share in tokens.shares(days, project, start, end).items()))
 
 
 def computer_costs(days: list, config: dict) -> dict:

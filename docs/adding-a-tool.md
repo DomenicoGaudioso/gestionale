@@ -52,6 +52,8 @@ def read_file(path: Path) -> list:
     return [session] if session else []
 ```
 
+The fourth is the tokens of that answer, if the tool writes them: `count(new, read again, written)`, imported from `.base`. Leave 0 for requests and where they are not known. Check whether the tokens read include those read again from the cache, and whether the same answer is written more than once. Tokens of secondary agents go in events of kind `SPENDING`, which add no time.
+
 The fifth element is optional and helps to recognise the activity: files written (`scritti`), files read (`letti`), branch (`ramo`).
 
 If the logs are in a database that writes to several files, add `watch_files(path)` and return all those to watch: there is an example in `opencode.py`.

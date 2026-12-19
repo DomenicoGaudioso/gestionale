@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .base import ACTIVITY, AUTOMATIC, HUMAN, build_session, read_jsonl, to_ms
+from .base import ACTIVITY, AUTOMATIC, HUMAN, build_session, count, read_jsonl, to_ms
 
 NAME = "Qwen Code"
 
@@ -21,6 +21,14 @@ def _title(path: Path) -> str:
     except (OSError, ValueError):
         return ""
     return "" if record.get("source") == "prompt" else record.get("displayName") or ""
+
+
+def _tokens_of(usage: dict) -> list:
+    """Nei token letti ci sono anche quelli riletti. Il ragionamento a volte è nella risposta, a volte solo nel totale."""
+    read, again, answer, total = count(
+        *(usage.get(f"{key}TokenCount") for key in ("prompt", "cachedContent", "candidates", "total"))
+    )
+    return [max(0, read - again), again, max(answer, total - read)]
 
 
 def read_file(path: Path) -> list:
@@ -44,7 +52,6 @@ def read_file(path: Path) -> list:
             call = part.get("functionCall") or {}
             if call.get("name") in ("write_file", "edit", "replace"):
                 written.append((call.get("args") or {}).get("file_path"))
-        tokens = (record.get("usageMetadata") or {}).get("candidatesTokenCount") or 0
-        events.append((moment, ACTIVITY, "", tokens, {"scritti": written}))
+        events.append((moment, ACTIVITY, "", _tokens_of(record.get("usageMetadata") or {}), {"scritti": written}))
     session = build_session(session_id, NAME, cwd, _title(path), events)
     return [session] if session else []

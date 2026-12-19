@@ -44,11 +44,18 @@ class Day:
     notes: list = field(default_factory=list)
     # Tempo e richieste per attività: {nome: [ms, richieste]}
     activities: dict = field(default_factory=dict)
+    # Token per strumento e attività: {(strumento, attività): [nuovi, riletti, scritti]}
+    tokens: dict = field(default_factory=dict)
 
     def add_activity(self, name: str, ms: float = 0.0, prompts: int = 0) -> None:
         record = self.activities.setdefault(name, [0.0, 0])
         record[0] += ms
         record[1] += prompts
+
+    def add_tokens(self, tool: str, name: str, spent: list) -> None:
+        record = self.tokens.setdefault((tool, name), [0, 0, 0])
+        for index, amount in enumerate(spent):
+            record[index] += amount
 
     @property
     def total_ms(self) -> float:
@@ -195,7 +202,7 @@ def build_days(store: dict, entries: dict, config: dict) -> list:
         for start, end, turn_start in attention_intervals(turns, config):
             intervals[owners[turn_start]].append([start, end])
             computer[owners[turn_start][:3]].append([start, end])
-        for start, _end, active, _tokens, human, *_hints in turns:
+        for start, _end, active, spent, human, *_hints in turns:
             *key, activity = owners[start]
             if active > 0:
                 computer[tuple(key)].append([start, start + active])
@@ -204,6 +211,9 @@ def build_days(store: dict, entries: dict, config: dict) -> list:
             record.prompts += 1 if human else 0
             record.machine_ms += max(0, active - watch) if human else active
             record.add_activity(activity, prompts=1 if human else 0)
+            # I registri raccolti prima della versione 0.8 avevano solo i token scritti: un numero, che non basta.
+            if isinstance(spent, list):
+                record.add_tokens(session["strumento"], activity, spent)
 
     for (day, (*key, activity)), amount in _share(intervals).items():
         record = get(day, tuple(key))

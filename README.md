@@ -74,6 +74,8 @@ Ask in your own words:
 - "Did I go over, or was my quote wrong?"
 - "They paid me 700 for the survey, that is the final payment"
 - "How much did I use the computer this month?"
+- "How much of my subscription did the Smith bridge take?"
+- "How many tokens will a 20-hour job use?"
 
 All commands are in [commands.md](skills/gestionale/references/commands.md). They also work without AI: `python skills/gestionale/scripts/gestionale.py dashboard --open`.
 
@@ -124,6 +126,27 @@ computer --month         # hours, wear and electricity by job
 
 These costs lower the yield and raise the threshold below which the job is not worth it. Only you see them: they do not appear in documents for the client.
 
+## How much of the subscription each job takes
+
+Two jobs of the same length can use very different amounts of AI. Gestionale counts the tokens of every request, secondary agents included, and tells you what part of your plan each job took and what a new one will take:
+
+```text
+tokens --month            # tokens and share of every job
+tokens "Smith bridge"     # one job: activities, months, what is left to finish
+tokens --hours 20         # forecast for 20 hours of new work
+```
+
+| | Where it comes from |
+|---|---|
+| Tokens of each job and activity | measured, from the logs |
+| Share of your AI use, and its cost if you set `monthly_subscriptions` | worked out: re-reading weighs little, writing a lot |
+| Percentage of the weekly limit | declared by Claude Code and Codex, then split between the jobs |
+| New work | estimated from the pace of your past jobs, with the lowest and the highest |
+
+With other tools you get tokens and share. If the tool shows you a percentage, tell the assistant: "I have used 62% of the week, it resets on Wednesday at 10".
+
+All this costs **no tokens**, and like the other costs of yours it never appears in documents for the client.
+
 ## With which tools
 
 | Tool | Reads the hours | Plugin automation | Understands activities by itself | Tested with |
@@ -144,7 +167,7 @@ Claude Code normally deletes its logs after 30 days. Gestionale collects them at
 
 ## How many tokens it uses
 
-Hours, activities, dashboard, greeting and documents are worked out by the program on your computer: **0 tokens**.
+Hours, activities, tokens of each job, dashboard, greeting and documents are worked out by the program on your computer: **0 tokens**.
 
 AI is needed for two things only: giving a clear name to a piece of work never seen before, and spotting a client, a deadline or an expense in your requests. Each piece of work is named once; from then on the program recognises it by itself. A round starts at most once a day, only if there is something new, with the lightest model of the tool you use.
 
@@ -159,7 +182,7 @@ For comparison, a single message in an empty project sends about 10,000 tokens w
 - **Monthly cap**: 50,000 tokens, then it stops until the next month. Change it with `set monthly_tokens 20000`.
 - **No AI at all**: "turn off the automatic analysis", or `set analysis no`. Hours and activities are still recognised from the clues.
 - **Another model**: `set analysis_model NAME`.
-- When you ask the assistant something about your jobs, it reads about 1,200 tokens of instructions, as with any skill.
+- When you ask the assistant something about your jobs, it reads about 1,400 tokens of instructions, as with any skill.
 
 ## Data and privacy
 
@@ -168,6 +191,7 @@ For comparison, a single message in an empty project sends about 10,000 tokens w
 - **What the analysis reads**: for each new piece of work, the start of two requests and the names of three files; the first 160 characters of the requests that seem to mention a client, a date or an amount; the names of jobs and activities. Never the contents of the files.
 - **What it can do**: only answer with a text, which the program checks. It runs without tools and cannot change anything.
 - **What is saved**: for each request the time, the first 160 characters, the folder, the branch and the names of the files touched. They appear in the dashboard and in the internal sheet, never in documents for the client.
+- **Percentage of the plan**: a few times a day the program runs the `/usage` command of your Claude Code, which does not involve the model. `set limits no` turns it off.
 - **You can delete everything** at any time: remove the `.gestionale` folder. Details are in the [privacy page](PRIVACY.md).
 - Back up `.gestionale`: your invoices rest on it. Do not upload it to a public repository. To move it set the `GESTIONALE_HOME` variable.
 

@@ -8,10 +8,10 @@ from datetime import date, timedelta
 from html import escape
 from pathlib import Path
 
-from . import branding, product
+from . import branding, product, tokens
 from . import hours as hr
 from .attribution import presentable
-from .i18n import csv_style, locale_tag, number, quantity, show_date, t
+from .i18n import compact, csv_style, locale_tag, number, quantity, show_date, t
 from .i18n import money as money_text
 from .names import show
 from .pricing import BY_HOURS, BY_PRODUCT, invoice_lines, money
@@ -339,6 +339,7 @@ def internal_summary(result: dict, advice: dict, config: dict) -> str:
         (t("Requests to the AI"), str(result["richieste"])),
         (t("Average time per request"), per_request),
         (t("Hours left out of the invoice"), number(result["ore_escluse"])),
+        (t("AI tokens"), compact(tokens.totals(result["giornate"])["token"])),
         (t("Share of AI subscriptions"), amount(result["quota_ia"])),
         (t("Computer use"), f"{number(result['ore_pc'], 1)} h"),
         (t("Computer: wear and electricity"), amount(result["costo_pc"])),

@@ -97,7 +97,31 @@ It is a cautious estimate: work done without AI must be added with `log`.
 
 ## Share of the subscriptions
 
-The monthly cost is split between all jobs, internal ones included, in proportion to the hours spent with AI in that month. For the current month only the part already accrued counts.
+The monthly cost is split between all jobs, internal ones included, in proportion to the tokens used in that month. For the current month only the part already accrued counts.
+
+Tokens are not all alike, so they are weighed with the proportions of public price lists: read for the first time 1, read again from the memory of the conversation 0.1, written 5.
+
+Example: job A has 200,000 new tokens, 4,000,000 read again and 40,000 written: 200 + 400 + 200 = 800 thousand. Job B weighs 200 thousand. A took 80% of the month: with 100 of subscriptions, 80.
+
+Work without a token count, such as imported chats, is estimated from its hours at the average pace of the month. If no tokens are known at all, the split is by hours.
+
+## Percentage of the plan
+
+Claude Code and Codex declare how much of the weekly limit is used: Codex in its logs, Claude Code with the `/usage` command. Compared with the tokens used in the same days, this tells how much the whole limit is worth and how much of it each job took.
+
+Example: 40% is used and this week's work weighs 1,000 thousand. The whole limit is worth 2,500 thousand, and job A took 32% of one. Beyond 100% the job took more than one week's worth.
+
+- It is an estimate: no provider publishes how it counts, and models weigh differently.
+- If you use the same plan elsewhere too, in chats or on another computer, part of the percentage is theirs, and the figures of your jobs come out high.
+- It uses the last four weeks read, and starts from a used percentage of 3%, because tools round to whole numbers.
+
+## Forecast
+
+Tokens per hour of your past jobs × hours of the new one. A job with at least three hours of its own is forecast at its own pace. The lowest and the highest come from the single jobs; with five or more the two extremes are left out.
+
+The share of a month compares the forecast with your usual use: the average of the last three months, once there is at least a week of work.
+
+Tokens are counted from version 0.8, and before that as far as the logs still on the computer go: Claude Code normally keeps them for 30 days. Copilot declares the tokens it read only when the session is closed.
 
 ## Computer costs
 

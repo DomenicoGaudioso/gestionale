@@ -8,7 +8,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from .base import ACTIVITY, HUMAN, build_session
+from .base import ACTIVITY, HUMAN, SPENDING, build_session, count
 
 NAME = "OpenCode"
 
@@ -29,14 +29,31 @@ def read_file(path: Path) -> list:
     sessions = []
     with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=5)) as database:
         rows = database.execute("select id, directory, title, parent_id from session").fetchall()
+        parents = {session_id: parent for session_id, _directory, _title, parent in rows}
+        secondary = {}
+        for session_id, parent in parents.items():
+            if parent:
+                # Agente secondario: il suo tempo cade già nella sessione principale, i suoi token no.
+                while parents.get(parent):
+                    parent = parents[parent]
+                spent = [(item[0], SPENDING, "", item[3]) for item in _events(database, session_id) if item[3]]
+                secondary.setdefault(parent, []).extend(spent)
         for session_id, directory, title, parent in rows:
             if parent:
-                # Agente secondario: il suo tempo cade già nella sessione principale.
                 continue
-            session = build_session(session_id, NAME, directory, title, _events(database, session_id))
+            events = _events(database, session_id)
+            session = build_session(session_id, NAME, directory, title, events and events + secondary.get(session_id, []))
             if session:
                 sessions.append(session)
     return sessions
+
+
+def _tokens_of(usage: dict) -> list:
+    cache = usage.get("cache") or {}
+    fresh, saved, again, answer, thoughts = count(
+        usage.get("input"), cache.get("write"), cache.get("read"), usage.get("output"), usage.get("reasoning")
+    )
+    return [fresh + saved, again, answer + thoughts]
 
 
 def _events(database, session_id: str) -> list:
@@ -55,8 +72,7 @@ def _events(database, session_id: str) -> list:
                 events.append((created, HUMAN, (part.get("text") or "").strip('"'), 0))
             continue
         hints = {"scritti": part.get("files")} if part.get("type") == "patch" else {}
-        tokens = (part.get("tokens") or {}).get("output") or 0
-        events.append((created, ACTIVITY, "", tokens, hints))
+        events.append((created, ACTIVITY, "", _tokens_of(part["tokens"]) if part.get("tokens") else 0, hints))
         if updated > created:
             events.append((updated, ACTIVITY, "", 0))
     return events

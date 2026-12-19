@@ -16,7 +16,7 @@ COMMANDS = {
     "riepilogo": "summary", "giornate": "days", "sessioni": "sessions", "assegna": "assign", "registra": "log",
     "spesa": "expense", "voci": "entries", "elimina": "delete", "revisione": "revision", "descrivi": "describe",
     "prezzo": "price", "consuntivo": "review", "offerta": "quote", "rendiconto": "statement", "fattura": "invoice",
-    "fatturato": "invoiced", "incasso": "received", "pc": "computer", "importa": "import", "evento": "event",
+    "fatturato": "invoiced", "incasso": "received", "pc": "computer", "token": "tokens", "importa": "import", "evento": "event",
 }  # fmt: skip
 
 OPTIONS = {
@@ -35,7 +35,8 @@ OPTIONS = {
     "--validita": "--valid-days", "--interno": "--internal", "--con-ore": "--with-hours", "--tutto": "--all",
     "--importo": "--amount", "--spese": "--expenses", "--numero": "--number", "--fino-a": "--until",
     "--strumento": "--tool", "--sessione": "--session", "--lingua": "--language", "--modello": "--template",
-    "--carica": "--load", "--saldo": "--final", "--pc": "--computer",
+    "--carica": "--load", "--saldo": "--final", "--pc": "--computer", "--ore": "--hours",
+    "--usato": "--used", "--riparte": "--resets",
 }  # fmt: skip
 
 SETTINGS = {
@@ -46,7 +47,7 @@ SETTINGS = {
     "pc_watt": "pc_watts", "prezzo_energia": "energy_price", "regime": "tax_scheme",
     "nome_imposta": "tax_name", "cassa": "pension_fund", "aliquota_cassa": "fund_rate", "aliquota_iva": "tax_rate",
     "aliquota_ritenuta": "withholding_rate", "ritenuta": "withholding", "nota_ia": "ai_note", "analisi": "analysis",
-    "analisi_con": "analysis_with", "modello_analisi": "analysis_model", "token_al_mese": "monthly_tokens", "saluto": "greeting",
+    "analisi_con": "analysis_with", "modello_analisi": "analysis_model", "token_al_mese": "monthly_tokens", "limiti": "limits", "saluto": "greeting",
     # Solo della commessa.
     "cliente": "client", "stato": "status", "scadenza": "deadline", "prezzo": "price",
     "ore_previste": "planned_hours", "revisioni_incluse": "included_revisions", "interno": "internal",
@@ -101,6 +102,10 @@ FIELDS = {
     "dovuto": "amount_due", "incassato": "received", "definitivo": "final", "finita": "finished", "frasi": "sentences",
     "ore_pc": "computer_hours", "ore_pc_ia_sola": "computer_hours_ai_alone", "usura_pc": "computer_wear", "energia_kwh": "energy_kwh",
     "costo_energia": "electricity_cost", "costo_pc": "computer_cost", "ore_totali": "total_hours", "ore_vita": "life_hours",
+    "token": "tokens", "token_scritti": "tokens_written", "token_per_ora": "tokens_per_hour", "token_minimo": "tokens_low",
+    "token_massimo": "tokens_high", "ore_con_token": "hours_with_tokens", "ore_senza_token": "hours_without_tokens", "quota": "share",
+    "quota_mese": "share_of_a_month", "mesi": "months", "mese": "month", "limiti": "limits", "piani": "plans", "previsione": "forecast",
+    "strumento": "tool", "giorni": "window_days", "usato": "used_percent", "riparte": "resets", "letto": "read_on", "commesse": "job_count",
 }  # fmt: skip
 
 CODED = ("stato", "um", "criterio", "tipo", "origine", "esiti")

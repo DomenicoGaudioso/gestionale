@@ -52,6 +52,8 @@ def read_file(path: Path) -> list:
     return [session] if session else []
 ```
 
+Il quarto sono i token di quella risposta, se lo strumento li scrive: `count(nuovi, riletti, scritti)`, importato da `.base`. Lascia 0 per le richieste e dove non si conoscono. Controlla se i token letti comprendono quelli riletti dalla cache, e se la stessa risposta viene scritta più volte. I token degli agenti secondari vanno in eventi di tipo `SPENDING`, che non aggiungono tempo.
+
 Il quinto elemento è facoltativo e serve a riconoscere l'attività: file scritti (`scritti`), file letti (`letti`), ramo di lavoro (`ramo`).
 
 Se i registri stanno in un archivio che scrive su più file, aggiungi `watch_files(path)` e restituisci tutti quelli da controllare: c'è un esempio in `opencode.py`.

@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from .base import ACTIVITY, AUTOMATIC, HUMAN, build_session, read_jsonl, to_ms
+from .base import ACTIVITY, AUTOMATIC, HUMAN, SPENDING, build_session, count, read_jsonl, to_ms
 
 NAME = "Claude Code"
 
@@ -110,12 +110,39 @@ def _files_touched(message: dict) -> dict:
     return {"scritti": written, "letti": read}
 
 
+def _tokens_of(message: dict, counted: dict) -> list:
+    """La stessa risposta occupa più righe, via via più complete: si conta solo ciò che si aggiunge."""
+    usage = message.get("usage") or {}
+    fresh, written, read, output = count(
+        usage.get("input_tokens"),
+        usage.get("cache_creation_input_tokens"),
+        usage.get("cache_read_input_tokens"),
+        usage.get("output_tokens"),
+    )
+    now = [fresh + written, read, output]
+    before = counted.get(message.get("id"), [0, 0, 0])
+    counted[message.get("id")] = [max(pair) for pair in zip(now, before)]
+    return [max(0, new - old) for new, old in zip(now, before)]
+
+
+def _secondary_agents(path: Path) -> list:
+    """I token degli agenti secondari, che Claude Code registra in una cartella accanto alla sessione."""
+    events = []
+    for file in path.with_suffix("").glob("subagents/**/*.jsonl"):
+        counted = {}
+        for record in read_jsonl(file, SKIP):
+            moment = to_ms(record.get("timestamp"))
+            if record.get("type") == "assistant" and moment is not None:
+                events.append((moment, SPENDING, "", _tokens_of(record.get("message") or {}, counted)))
+    return events
+
+
 def read_file(path: Path) -> list:
     events = []
     cwd = ""
     ai_title = ""
     custom_title = ""
-    counted = set()
+    counted = {}
     for record in read_jsonl(path, SKIP):
         kind = record.get("type")
         if kind == "ai-title":
@@ -129,10 +156,12 @@ def read_file(path: Path) -> list:
             continue
         if kind not in ("user", "assistant"):
             continue
-        if record.get("isSidechain"):
-            continue
         moment = to_ms(record.get("timestamp"))
         if moment is None:
+            continue
+        if record.get("isSidechain"):
+            if kind == "assistant":
+                events.append((moment, SPENDING, "", _tokens_of(record.get("message") or {}, counted)))
             continue
         cwd = cwd or record.get("cwd") or ""
         if kind == "user":
@@ -140,11 +169,8 @@ def read_file(path: Path) -> list:
             events.append((moment, _kind_of(record), _text_of(record.get("message") or {}), 0, hints))
             continue
         message = record.get("message") or {}
-        tokens = 0
-        # La stessa risposta occupa più righe: i token si contano una volta sola.
-        if message.get("id") not in counted:
-            counted.add(message.get("id"))
-            tokens = (message.get("usage") or {}).get("output_tokens") or 0
-        events.append((moment, ACTIVITY, "", tokens, _files_touched(message)))
+        events.append((moment, ACTIVITY, "", _tokens_of(message, counted), _files_touched(message)))
+    if events:
+        events.extend(_secondary_agents(path))
     session = build_session(path.stem, NAME, cwd, custom_title or ai_title, events)
     return [session] if session else []

@@ -84,6 +84,8 @@ With the `hours` basis the statement starts the day after the last invoice and a
 | `dashboard [--open] [--output FILE]` | page with every job, day by day |
 | `summary [--job J] [period] [--json]` | hours, expenses and amounts by job |
 | `computer [J] [period] [--json]` | hours of computer use, wear and electricity by job |
+| `tokens [J] [period] [--hours N] [--json]` | tokens, share of your AI use and of the weekly limit by job; with a job also its activities and what is left to finish; `--hours N` forecasts new work |
+| `tokens --used PERCENT --resets DATE [--tool NAME]` | save the percentage of the weekly limit shown by a tool; with the time: `2026-12-23T10:00` |
 | `days [--job J] [period]` | hours day by day, with the activity |
 | `sessions [--job J] [--no-job] [period]` | collected sessions, with their code |
 | `entries [--job J]` | hours, expenses, revisions, invoices and payments added by hand, with their number |
@@ -173,6 +175,7 @@ Types: `work`, `revision`, `extra` (outside the deliverables), `fix` and `not bi
 | `ai_note` | no | line about the use of AI in quotes and statements |
 | `analysis` | yes | `no` to turn off the automatic analysis |
 | `monthly_tokens` | 50000 | monthly limit of the automatic analysis: beyond it, it stops; 0 for no limit |
+| `limits` | yes | asks Claude Code what percentage of the plan is used, a few times a day and without tokens; `no` to turn it off |
 | `analysis_model` | | name of a model, if you do not want the light one chosen automatically |
 | `analysis_with` | | `claude`, `codex` or `gemini` to always use the same one; `same` for the tool that received the request |
 | `greeting` | yes | summary once a day when the tool opens |

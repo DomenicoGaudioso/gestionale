@@ -34,6 +34,8 @@ def store_session(store: dict, session, source: str = "") -> None:
         record["cartella"] = known.get("cartella") or record["cartella"]
         # La radice già trovata vale anche se la cartella è stata poi spostata.
         record["radice"] = known.get("radice") or record["radice"]
+        if known.get("limiti"):
+            record.setdefault("limiti", known["limiti"])
     store["sessioni"][session.id] = record
 
 

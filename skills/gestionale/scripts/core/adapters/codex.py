@@ -6,7 +6,7 @@ import os
 import re
 from pathlib import Path
 
-from .base import ACTIVITY, AUTOMATIC, HUMAN, build_session, read_jsonl, to_ms
+from .base import ACTIVITY, AUTOMATIC, HUMAN, build_session, count, read_jsonl, to_ms
 
 NAME = "Codex"
 
@@ -51,6 +51,31 @@ def _files_touched(payload: dict) -> dict:
     return {}
 
 
+def _tokens_of(usage: dict) -> list:
+    """Codex comprende nei token letti anche quelli riletti."""
+    read, again, output = count(usage.get("input_tokens"), usage.get("cached_input_tokens"), usage.get("output_tokens"))
+    return [max(0, read - again), again, output]
+
+
+def _limit_of(payload: dict, moment: int) -> list | None:
+    """La percentuale del piano già usata, nella finestra più lunga: [minuti, percentuale, scadenza, letto]."""
+    found = []
+    limits = payload.get("rate_limits")
+    for slot in ("primary", "secondary"):
+        window = limits.get(slot) if isinstance(limits, dict) else None
+        if not isinstance(window, dict):
+            continue
+        # I nomi sono cambiati da una versione all'altra.
+        minutes = window.get("window_minutes") or window.get("windowDurationMins")
+        percent = window.get("used_percent", window.get("usedPercent"))
+        ends = to_ms(window.get("resets_at") or window.get("resetsAt"))
+        if ends is None and isinstance(window.get("resets_in_seconds"), (int, float)):
+            ends = moment + int(window["resets_in_seconds"] * 1000)
+        if isinstance(minutes, (int, float)) and isinstance(percent, (int, float)) and ends and minutes >= 1440:
+            found.append([int(minutes), float(percent), ends, moment])
+    return max(found) if found else None
+
+
 def read_file(path: Path) -> list:
     session_id = path.stem
     cwd = ""
@@ -60,6 +85,8 @@ def read_file(path: Path) -> list:
     requests = []
     fallback_requests = []
     events = []
+    limits = {}
+    latest_total = None
     for record in read_jsonl(path):
         payload = record.get("payload") or {}
         kind = record.get("type")
@@ -103,12 +130,23 @@ def read_file(path: Path) -> list:
             continue
         tokens = 0
         if kind == "event_msg" and subtype == "token_count":
-            usage = (payload.get("info") or {}).get("last_token_usage") or {}
-            tokens = usage.get("output_tokens") or 0
+            info = payload.get("info") or {}
+            total = info.get("total_token_usage")
+            # Lo stesso conteggio può essere riscritto più volte: vale solo se il totale è cambiato.
+            if total is None or total != latest_total:
+                tokens = _tokens_of(info.get("last_token_usage") or {})
+            latest_total = total
+            limit = _limit_of(payload, moment)
+            if limit:
+                # Una lettura per finestra, l'ultima: la scadenza può ballare di qualche secondo.
+                limits[limit[0], round(limit[2] / 3_600_000)] = limit
         events.append((moment, ACTIVITY, "", tokens, _files_touched(payload)))
     events.extend(_without_duplicates(requests or fallback_requests))
     session = build_session(session_id, NAME, cwd, "", events)
-    return [session] if session else []
+    if not session:
+        return []
+    session.limits = list(limits.values())
+    return [session]
 
 
 def _without_duplicates(requests: list) -> list:

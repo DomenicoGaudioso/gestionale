@@ -47,6 +47,8 @@ DEFAULT_CONFIG = {
     # Vuoto: il più leggero di ciascun programma.
     "modello_analisi": "",
     "token_al_mese": 50_000,
+    # Chiede a Claude Code quanto del piano è usato: non costa token.
+    "limiti": True,
     "saluto": True,
     "progetti": {},
 }
@@ -93,7 +95,7 @@ DEFAULT_ENTRIES = {
     "proposte": [],
 }
 
-STORE_VERSION = 3
+STORE_VERSION = 4
 
 DEFAULT_SESSIONS = {
     "versione": 1,

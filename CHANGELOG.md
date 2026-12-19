@@ -2,6 +2,20 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com) and versions follow [Semantic Versioning](https://semver.org).
 
+## [0.8.0] - 2026-12-19
+
+### Added
+- `tokens`: for each job and activity, the tokens used, secondary agents included, the share of your AI use month by month and the part of the weekly limit it took.
+- Forecasts: `tokens --hours 20` estimates tokens and share of the plan for new work; `tokens JOB` does it for the planned hours still left.
+- The percentage of the plan is read from the logs of Codex and from the `/usage` command of Claude Code, without spending tokens. For other tools it can be entered with `tokens --used`. `set limits no` turns the reading off.
+- Tokens and shares in the dashboard and in the internal sheet, never in documents for the client.
+
+### Changed
+- The share of the subscriptions is split by tokens instead of hours. Where tokens are not known, hours are still used.
+
+### Fixed
+- Those who have Claude Code only inside the desktop app get the automatic analysis too, after the first command run from a chat.
+
 ## [0.7.1] - 2026-12-19
 
 ### Added
@@ -70,6 +84,7 @@ First public release.
 - Automatic analysis with proposals to confirm, daily greeting, periodic job run by the system.
 - Logs of GitHub Copilot CLI, Qwen Code, Kimi Code and OpenCode, besides Claude Code, Codex and Gemini CLI.
 
+[0.8.0]: https://github.com/DomenicoGaudioso/gestionale/releases/tag/v0.8.0
 [0.7.1]: https://github.com/DomenicoGaudioso/gestionale/releases/tag/v0.7.1
 [0.7.0]: https://github.com/DomenicoGaudioso/gestionale/releases/tag/v0.7.0
 [0.6.0]: https://github.com/DomenicoGaudioso/gestionale/releases/tag/v0.6.0

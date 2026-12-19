@@ -38,6 +38,7 @@ HOURS_BETWEEN = 20
 MIN_ITEMS = 3
 DAY_MS = 86_400_000
 GUARD = "GESTIONALE_ANALISI"
+CLAUDE_PATH = "CLAUDE_CODE_EXECPATH"
 
 PROPOSALS = {
     "client": "cliente",
@@ -284,7 +285,7 @@ def spent(month: str = "") -> dict:
     return storage.read_state("consumo").get(month or f"{date.today():%Y-%m}") or {"token": 0, "giri": 0}
 
 
-def _record_spending(tokens: int) -> None:
+def record_spending(tokens: int) -> None:
     month = f"{date.today():%Y-%m}"
     state = storage.read_state("consumo")
     record = state.setdefault(month, {"token": 0, "giri": 0})
@@ -301,7 +302,7 @@ def over_limit(config: dict) -> bool:
 # --- Esecuzione -----------------------------------------------------------------
 
 
-def _environment(instructions: Path) -> dict:
+def clean_environment() -> dict:
     """Ambiente pulito: il programma non deve credere di essere dentro un'altra sessione."""
     keep = ("CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_", "CLAUDE_CODE_GIT_BASH_PATH")
     environment = {}
@@ -310,7 +311,6 @@ def _environment(instructions: Path) -> dict:
             continue
         environment[key] = value
     environment["PATH"] = _search_path()
-    environment["GEMINI_SYSTEM_MD"] = str(instructions)
     environment[GUARD] = "1"
     return environment
 
@@ -358,7 +358,7 @@ def _light_codex_model(executable: str, folder: Path, wanted: str = "") -> str:
     ventina a ogni chiamata, e costerebbero più della domanda.
     """
     try:
-        output = subprocess.run([executable, "debug", "models"], capture_output=True, timeout=30, check=False, **_hidden()).stdout
+        output = subprocess.run([executable, "debug", "models"], capture_output=True, timeout=30, check=False, **hidden()).stdout
         models = json.loads(output.decode("utf-8", errors="replace"))["models"]
         suited = [
             item
@@ -380,7 +380,7 @@ def _light_codex_model(executable: str, folder: Path, wanted: str = "") -> str:
 LIGHT = re.compile(r"\b(affordable|simpler|easier|lightweight|mini|nano)\b", re.I)
 
 
-def _hidden() -> dict:
+def hidden() -> dict:
     return {"creationflags": 0x08000000} if os.name == "nt" else {}
 
 
@@ -398,7 +398,21 @@ def _search_path() -> str:
 
 
 def find_program(name: str) -> str:
-    return shutil.which(name, path=_search_path()) or ""
+    found = shutil.which(name, path=_search_path())
+    if found or name != "claude":
+        return found or ""
+    # L'app desktop ha un Claude Code suo, fuori dal PATH: dice dove si trova ai comandi lanciati in chat.
+    for path in (os.environ.get(CLAUDE_PATH), storage.read_state("programmi").get("claude")):
+        if path and Path(path).is_file():
+            return path
+    return ""
+
+
+def remember_program() -> None:
+    """Agganci e lavori pianificati non ricevono quell'indicazione: la si tiene da parte al primo comando in chat."""
+    path = os.environ.get(CLAUDE_PATH)
+    if path and storage.data_dir().exists() and storage.read_state("programmi").get("claude") != path:
+        storage.write_state("programmi", {"claude": path})
 
 
 def ask(program: str, question: str, model: str = "") -> tuple:
@@ -410,7 +424,7 @@ def ask(program: str, question: str, model: str = "") -> tuple:
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "istruzioni.md").write_text(INSTRUCTIONS, encoding="utf-8")
     (folder / "niente-strumenti.toml").write_text('[[rule]]\ntoolName = "*"\ndecision = "deny"\npriority = 999\n', encoding="utf-8")
-    environment = _environment(folder / "istruzioni.md")
+    environment = {**clean_environment(), "GEMINI_SYSTEM_MD": str(folder / "istruzioni.md")}
     detail = ""
     attempts = _commands(program, executable, folder, model)
     while attempts:
@@ -420,7 +434,7 @@ def ask(program: str, question: str, model: str = "") -> tuple:
         text = f"{INSTRUCTIONS}\n\n{question}\n" if plain else f"{question}\n"
         try:
             result = subprocess.run(
-                command, input=text.encode(), capture_output=True, timeout=300, check=False, cwd=folder, env=environment, **_hidden()
+                command, input=text.encode(), capture_output=True, timeout=300, check=False, cwd=folder, env=environment, **hidden()
             )
         except (OSError, subprocess.TimeoutExpired) as error:
             raise GestionaleError(t("Analysis with {program} failed: {error}", program=program, error=error)) from error
@@ -429,7 +443,7 @@ def ask(program: str, question: str, model: str = "") -> tuple:
         if result.returncode == 0 and answer.strip():
             return answer, tokens or (len(text) + len(answer)) // 4
         if tokens:
-            _record_spending(tokens)
+            record_spending(tokens)
         problem = result.stderr.decode("utf-8", errors="replace").strip()
         simpler = _without_unknown(command, problem)
         if simpler:
@@ -536,7 +550,7 @@ def run(store: dict, entries: dict, config: dict, force: bool = False, everythin
         batch = first_batch(items)
         try:
             text, tokens = ask(program, build_question(batch, names, config), config["modello_analisi"])
-            _record_spending(tokens)
+            record_spending(tokens)
             report["token"] += tokens
             answer = parse_answer(text)
         except GestionaleError as error:

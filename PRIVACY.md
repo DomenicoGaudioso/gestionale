@@ -14,6 +14,7 @@ In the `.gestionale` folder of your home directory, or in the one set with `GEST
 
 - for each request: the time, how long the AI worked, the tokens, the first 160 characters, the branch and the names of the files touched;
 - for each session: the tool, the folder, the title and where its log is;
+- the percentage of the plan used, as declared by the tools, and when it resets;
 - what you add or confirm: jobs, clients, activities, hours, expenses, quotes, invoices and payments;
 - your settings, logo included, and the documents you create.
 
@@ -23,6 +24,7 @@ These texts may contain personal data, yours or of your clients. You decide what
 
 - **Nothing to the author**, and no network connection is opened by the program.
 - **The automatic analysis** starts the AI program already installed on your computer and passes it the names of jobs, activities and files, and the start of some requests. That program sends them to its own provider, under the account and the terms you already have with it. Each request goes back only to the tool that received it, unless you choose another with `analysis_with`. `set analysis no` turns the analysis off.
+- **The percentage of your plan**: a few times a day, if you use Claude Code, the program runs its `/usage` command. Claude Code asks its provider and answers; nothing about your jobs is passed. `set limits no` turns it off.
 - **Your assistant** reads what the program prints when you ask it something about your jobs.
 
 ## How long it keeps the data
@@ -55,6 +57,7 @@ Nella cartella `.gestionale` della tua cartella utente, o in quella indicata con
 
 - per ogni richiesta: l'orario, quanto ha lavorato l'IA, i token, i primi 160 caratteri, il ramo e i nomi dei file toccati;
 - per ogni sessione: lo strumento, la cartella, il titolo e dove si trova il suo registro;
+- la percentuale dell'abbonamento usata, come la dichiarano gli strumenti, e quando riparte;
 - ciò che aggiungi o confermi: commesse, clienti, attività, ore, spese, preventivi, fatture e incassi;
 - le tue impostazioni, logo compreso, e i documenti che crei.
 
@@ -64,6 +67,7 @@ Questi testi possono contenere dati personali, tuoi o dei tuoi clienti. Decidi t
 
 - **Nulla a chi lo ha scritto**, e il programma non apre connessioni di rete.
 - **L'analisi automatica** avvia il programma IA già installato sul tuo computer e gli passa i nomi di commesse, attività e file, e l'inizio di alcune richieste. Quel programma li invia al proprio fornitore, con l'account e le condizioni che hai già con lui. Ogni richiesta torna solo allo strumento che l'ha ricevuta, a meno che tu ne scelga un altro con `analisi_con`. `imposta analisi no` spegne l'analisi.
+- **La percentuale dell'abbonamento**: qualche volta al giorno, se usi Claude Code, il programma ne lancia il comando `/usage`. Claude Code la chiede al proprio fornitore e risponde; delle tue commesse non viene passato nulla. `imposta limiti no` lo spegne.
 - **Il tuo assistente** legge ciò che il programma stampa quando gli chiedi qualcosa sulle tue commesse.
 
 ## Per quanto tempo

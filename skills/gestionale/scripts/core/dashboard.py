@@ -10,7 +10,7 @@ from datetime import date, datetime, timedelta
 from html import escape
 from pathlib import Path
 
-from . import analysis, branding, pricing, product, report
+from . import analysis, branding, limits, pricing, product, report, tokens
 from . import hours as hr
 from .attribution import UNASSIGNED
 from .i18n import locale_tag, plural, quantity, show_moment, t
@@ -136,6 +136,40 @@ def _alerts(summary: dict, settings: dict, today: date) -> list:
     return alerts
 
 
+def limit_name(minutes: int, tool: str) -> str:
+    """Quanto del piano è usato finora, da tutto il lavoro. Il limite è quasi sempre settimanale."""
+    length = round(minutes / 1440)
+    if length == 7:
+        return t("Weekly limit used, {tool}", tool=tool)
+    if 28 <= length <= 31:
+        return t("Monthly limit used, {tool}", tool=tool)
+    return t("{n}-day limit used, {tool}", n=length, tool=tool)
+
+
+def limit_share(minutes: int, tool: str) -> str:
+    """Quanto di un limite intero vale una commessa, anche se il lavoro è durato più settimane."""
+    length = round(minutes / 1440)
+    if length == 7:
+        return t("Of one weekly limit, {tool}", tool=tool)
+    if 28 <= length <= 31:
+        return t("Of one monthly limit, {tool}", tool=tool)
+    return t("Of one {n}-day limit, {tool}", n=length, tool=tool)
+
+
+def _consumption(project: str, owned: list, days: list, config: dict, plans: dict, today: date) -> dict:
+    """Token della commessa e parte dell'abbonamento che si è presa."""
+    current = tokens.shares(days, project).get((today.year, today.month), 0.0)
+    return {
+        "token": tokens.totals(owned)["token"],
+        "quota_mese": round(current * 100),
+        "quota_ia": pricing.ai_share(days, config, project, None, None),
+        "limiti": [
+            [limit_share(plans[tool]["minuti"], tool), round(share * 100)]
+            for tool, share in tokens.limits_taken(owned, plans).items()
+        ],
+    }
+
+
 def _summary(project: str, days: list, store: dict, entries: dict, config: dict, today: date) -> dict:
     settings = project_settings(config, project)
     owned = [item for item in days if item.project == project]
@@ -182,6 +216,7 @@ def _summary(project: str, days: list, store: dict, entries: dict, config: dict,
         "resa": advice["resa_oraria"],
         "ore_pc": round(costs["ore_pc"], 2),
         "costo_pc": costs["costo_pc"],
+        "ia": {},
         "tariffa": settings["tariffa"],
         "revisioni_fatte": len(revisions),
         "revisioni_incluse": settings["revisioni_incluse"],
@@ -209,6 +244,11 @@ def alerts_of(names: list, days: list, store: dict, entries: dict, config: dict)
 def build_data(names: list, days: list, store: dict, entries: dict, config: dict) -> dict:
     today = date.today()
     projects = [_summary(name, days, store, entries, config, today) for name in names]
+    known = limits.readings(store)
+    plans = tokens.capacity(store, known)
+    for item in projects:
+        owned = [day for day in days if day.project == item["nome"]]
+        item["ia"] = _consumption(item["nome"], owned, days, config, plans, today)
     weight = {"critico": 0, "attenzione": 1, "nota": 2}
 
     def order(item: dict) -> tuple:
@@ -228,6 +268,11 @@ def build_data(names: list, days: list, store: dict, entries: dict, config: dict
         "formato_valuta": report.euro(8, config).replace(report.number(8), "{n}"),
         "senza_commessa": round(unassigned, 2),
         "pc": {"ore": round(used, 1), "vita": config["pc_ore_vita"]} if config["pc_prezzo"] and config["pc_ore_vita"] else None,
+        "piani": [
+            [limit_name(reading[-1][0], tool), round(reading[-1][1]), datetime.fromtimestamp(reading[-1][2] / 1000).date().isoformat()]
+            for tool, reading in sorted(known.items())
+            if reading[-1][2] > datetime.now().timestamp() * 1000
+        ],
         "proposte": [
             {"id": item["id"], "commessa": item["commessa"], "testo": analysis.describe_proposal(item, config["valuta"]), "perche": item["perche"]}
             for item in analysis.open_proposals(entries, config)

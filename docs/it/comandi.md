@@ -84,6 +84,8 @@ Con il criterio `ore` il rendiconto parte dal giorno dopo l'ultima fattura e acc
 | `cruscotto [--apri] [--uscita FILE]` | pagina con ogni commessa, giorno per giorno |
 | `riepilogo [--commessa C] [periodo] [--json]` | ore, spese e importi per commessa |
 | `pc [C] [periodo] [--json]` | ore d'uso del computer, usura ed energia per commessa |
+| `token [C] [periodo] [--ore N] [--json]` | token, parte del tuo uso dell'IA e del limite settimanale per commessa; con una commessa anche le attività e quanto serve per finire; `--ore N` prevede un lavoro nuovo |
+| `token --usato PERCENTUALE --riparte DATA [--strumento NOME]` | salva la percentuale del limite settimanale mostrata da uno strumento; con l'ora: `2026-12-23T10:00` |
 | `giornate [--commessa C] [periodo]` | ore giorno per giorno, con l'attività |
 | `sessioni [--commessa C] [--senza-commessa] [periodo]` | sessioni raccolte, con il codice |
 | `voci [--commessa C]` | ore, spese, revisioni, fatture e incassi inseriti a mano, con il numero |
@@ -173,6 +175,7 @@ Tipi: `lavoro`, `revisione`, `extra` (fuori dalle consegne), `correzione` e `non
 | `valuta` | € | simbolo |
 | `analisi` | sì | `no` per spegnere l'analisi automatica |
 | `token_al_mese` | 50000 | tetto mensile dell'analisi automatica: oltre si ferma; 0 per nessun tetto |
+| `limiti` | sì | chiede a Claude Code quale percentuale dell'abbonamento è usata, qualche volta al giorno e senza token; `no` per spegnerlo |
 | `modello_analisi` | | nome di un modello, se non vuoi quello leggero scelto da solo |
 | `analisi_con` | | `claude`, `codex` o `gemini` per farla fare sempre allo stesso; `stesso` per tornare allo strumento che ha ricevuto la richiesta |
 | `saluto` | sì | riepilogo una volta al giorno all'apertura dello strumento |

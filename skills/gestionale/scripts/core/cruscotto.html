@@ -177,6 +177,7 @@ svg.icon { width: 16px; height: 16px; flex: none; }
     <ul id="list"></ul>
     <p class="loose" id="loose" hidden></p>
     <p class="loose" id="computer" hidden></p>
+    <div class="loose" id="plans" hidden></div>
   </nav>
   <article class="sheet" id="sheet" aria-live="polite"></article>
 </main>
@@ -194,6 +195,7 @@ const state = { selected: null, filter: "open", amounts: true, full: false };
 function recall(key) { try { return localStorage.getItem("gestionale." + key); } catch { return null; } }
 function remember(key, value) { try { localStorage.setItem("gestionale." + key, value); } catch { /* non importa */ } }
 
+const compact = new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 });
 const decimal = new Intl.NumberFormat(locale, { minimumFractionDigits: 0, maximumFractionDigits: 1 });
 const amount = new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: "always" });
 const money = (value) => {
@@ -271,6 +273,9 @@ function drawList() {
   const computer = document.getElementById("computer");
   computer.hidden = !data.pc;
   if (data.pc) computer.textContent = t("Computer: {hours} of use recorded, {percent}% of its expected life", { hours: hours(data.pc.ore), percent: decimal.format(data.pc.ore / data.pc.vita * 100) });
+  const plans = document.getElementById("plans");
+  plans.hidden = !data.piani.length || !state.amounts;
+  plans.replaceChildren(...data.piani.map(([label, percent, ends]) => el("div", {}, t("{limit}: {percent}%, until {date}", { limit: label, percent, date: long.format(parse(ends)) }))));
   loose.textContent = t("{hours} without a job: ask the assistant to assign them.", { hours: hours(data.senza_commessa) });
 }
 
@@ -364,6 +369,12 @@ function ledger(item) {
     add(t("Computer use"), hours(item.ore_pc));
     if (item.costo_pc) add(t("Computer: wear and electricity"), money(item.costo_pc));
   }
+  if (state.amounts && item.ia.token) {
+    add(t("AI tokens"), compact.format(item.ia.token));
+    if (item.ia.quota_mese) add(t("Share of the AI used this month"), `${decimal.format(item.ia.quota_mese)}%`);
+    if (item.ia.quota_ia) add(t("Share of AI subscriptions"), money(item.ia.quota_ia));
+    for (const [label, percent] of item.ia.limiti) if (percent) add(label, `${decimal.format(percent)}%`);
+  }
   if (budget.ore_limite && (budget.ore_previste || state.amounts)) {
     add(budget.ore_previste ? t("Hours used of those planned") : budget.ore_coperte ? t("Hours used of those the price covers") : t("Hours used of those the income covers"),
       t("{done} of {total}", { done: decimal.format(budget.ore_usate), total: decimal.format(budget.ore_limite) }));
@@ -456,6 +467,7 @@ amounts.checked = state.amounts;
 amounts.addEventListener("change", () => {
   state.amounts = amounts.checked;
   remember("importi", state.amounts ? "sì" : "no");
+  drawList();
   drawSheet();
 });
 drawProposals();

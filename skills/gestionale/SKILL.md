@@ -1,9 +1,9 @@
 ---
 name: gestionale
-description: Tracks jobs, activities and hours of work done with AI, and prepares quotes, work statements and invoices. Use when the user asks how many hours were spent, how much to charge or invoice, what to confirm, for the job dashboard, a quote or a statement, or to log hours, expenses or client revisions. Any language (commesse, ore, offerta, rendiconto, fattura).
+description: Tracks jobs, activities and hours of work done with AI, and prepares quotes, work statements and invoices. Use when the user asks how many hours were spent, how much to charge or invoice, what to confirm, how many tokens or what share of an AI subscription a job takes, for the job dashboard, a quote or a statement, or to log hours, expenses or client revisions. Any language (commesse, ore, offerta, rendiconto, fattura).
 license: MIT
 metadata:
-  version: "0.7.1"
+  version: "0.8.0"
 ---
 
 # Gestionale
@@ -32,9 +32,10 @@ Answer in the user's language, with the figures that matter, without pasting the
 | quote, statement | `quote JOB [--with-prices]`, `statement JOB [--with-prices]` |
 | invoice | `invoice JOB`; once issued `invoiced JOB AMOUNT --number N` (with `--until DATE` if priced by hours) |
 | how much the computer was used, wear and electricity | `computer [JOB] [--month]`; costs need `set pc_price 1800`, `set pc_watts 150`, `set energy_price 0.30` |
+| tokens or part of the subscription a job took, or new work will take | `tokens [JOB] [--month]`, `tokens --hours 20`; a percentage the user reads in a tool: `tokens --used 62 --resets 2026-12-23T10:00` |
 | clear names for new work now | `analysis` |
 | spend nothing on AI | `set analysis no` |
-| something does not update, tokens used | `status` |
+| something does not update, tokens used by Gestionale itself | `status` |
 
 When the user corrects something or states a fact in words ("that was for the new site", "the client is Smith", "delivered yesterday"), run the right command and say so in one line.
 
@@ -47,7 +48,7 @@ Each job has a basis, chosen by the user: `job NAME --basis hours|product|both`.
 To price by product, activities become deliverables: `deliverable JOB "Report" --price 450 --status delivered`. Look at `work JOB` to understand what was made, and at `prices` for what the user charged before. Ask for the missing prices in one message; never invent market prices.
 
 - The price comes from the result, the responsibility and the skill. The tools used do not change it: never suggest a discount because of them.
-- Threshold and yield are for the user only, and so are the hours when the basis is `product`. If the price is below the threshold, say so.
+- Threshold, yield, tokens and share of the subscription are for the user only, and so are the hours when the basis is `product`. If the price is below the threshold, say so.
 
 Ask for settings only when needed, once: `set rate 60`, `set business "..."`, `set contacts "line | line"`, `set logo FILE`, `set currency "$"`, `job NAME --client "..." --language fr`. Taxes: in Italy `set tax_scheme ordinary` or `flat-rate`; elsewhere `set tax_scheme simple`, `tax_rate`, `tax_name`.
 

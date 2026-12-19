@@ -10,6 +10,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import closing, redirect_stderr, redirect_stdout
 from datetime import date, datetime, timedelta, timezone
@@ -27,10 +28,12 @@ from core import (  # noqa: E402
     branding,
     dashboard,
     i18n,
+    limits,
     names,
     pricing,
     product,
     storage,
+    tokens,
 )
 from core import hours as hr  # noqa: E402
 from core.adapters import (  # noqa: E402
@@ -131,7 +134,7 @@ class Presence(unittest.TestCase):
 
     def test_one_computer_shared_by_two_jobs_counts_once(self):
         events = [(at(10), HUMAN, "", 0), (at(10, 30), ACTIVITY, "", 0)]
-        store = {"a": session("CAP", events), "b": session("Muro", [(at(10), HUMAN, "", 0), (at(10, 30), ACTIVITY, "", 1)], tool="Codex")}
+        store = {"a": session("CAP", events), "b": session("Muro", [(at(10), HUMAN, "", 0), (at(10, 30), ACTIVITY, "", 0)], tool="Codex")}
         days = days_of(store)
         self.assertEqual(len(days), 2)
         # 30 minuti dell'IA: un turno fermo oltre la pausa massima conta solo la parte attiva.
@@ -660,7 +663,7 @@ class Analysis(unittest.TestCase):
 
     def test_environment_cannot_start_itself_again(self):
         with mock.patch.dict(os.environ, {"CLAUDECODE": "1", "CLAUDE_CODE_SSE_PORT": "1", "CLAUDE_CODE_USE_BEDROCK": "1"}):
-            environment = analysis._environment(Path("istruzioni.md"))
+            environment = analysis.clean_environment()
         self.assertNotIn("CLAUDECODE", environment)
         self.assertNotIn("CLAUDE_CODE_SSE_PORT", environment)
         self.assertEqual((environment["CLAUDE_CODE_USE_BEDROCK"], environment[analysis.GUARD]), ("1", "1"))
@@ -687,7 +690,10 @@ class Adapters(unittest.TestCase):
     def test_claude_code(self):
         common = {"isSidechain": False, "cwd": "/lavori/clienti/CAP", "entrypoint": "cli"}
         human = {"origin": {"kind": "human"}, "promptSource": "typed"}
-        reply = {"id": "m1", "role": "assistant", "content": [], "usage": {"output_tokens": 7}}
+        usage = {"input_tokens": 2, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 900, "output_tokens": 1}
+        reply = {"id": "m1", "role": "assistant", "content": [], "usage": usage}
+        complete = {**reply, "usage": {**usage, "output_tokens": 7}}
+        inner = {"id": "m2", "role": "assistant", "content": [], "usage": {"input_tokens": 10, "output_tokens": 5}}
         result = [{"type": "tool_result", "content": "ok"}]
         path = self.write(
             "s1.jsonl",
@@ -695,18 +701,30 @@ class Adapters(unittest.TestCase):
                 {"type": "mode", "mode": "normal"},
                 {"type": "user", "timestamp": iso(10), "message": {"role": "user", "content": "verifica"}, **human, **common},
                 {"type": "assistant", "timestamp": iso(10, 1), "message": reply, **common},
-                {"type": "assistant", "timestamp": iso(10, 2), "message": reply, **common},
+                {"type": "assistant", "timestamp": iso(10, 2), "message": complete, **common},
                 {"type": "user", "timestamp": iso(10, 3), "message": {"role": "user", "content": result}, "toolUseResult": {}, **common},
                 {"type": "user", "timestamp": iso(10, 3), "message": {"role": "user", "content": "x"}, **{**common, "isSidechain": True}},
+                {"type": "assistant", "timestamp": iso(10, 9), "message": inner, **{**common, "isSidechain": True}},
                 {"type": "user", "timestamp": iso(10, 20), "message": {"role": "user", "content": "<task-notification>"}, **common},
                 {"type": "user", "timestamp": iso(10, 30), "message": {"role": "user", "content": "nota"}, "isMeta": True, **common},
                 {"type": "user", "timestamp": iso(11), "message": {"role": "user", "content": "senza origine"}, **common},
                 {"type": "ai-title", "aiTitle": "Verifica CAP"},
             ],
         )
+        agent = {"id": "a1", "usage": {"cache_read_input_tokens": 50, "output_tokens": 3}}
+        self.write(
+            "s1/subagents/agent-x.jsonl",
+            [
+                {"type": "user", "timestamp": iso(10, 1), "isSidechain": True, "message": {"role": "user", "content": "cerca"}},
+                {"type": "assistant", "timestamp": iso(10, 8), "isSidechain": True, "message": agent},
+                {"type": "assistant", "timestamp": iso(10, 8), "isSidechain": True, "message": agent},
+            ],
+        )
         record = claude_code.read_file(path)[0]
         self.assertEqual([turn[4] for turn in record.turns], [1, 0, 1])
-        self.assertEqual(record.turns[0][3], 7)  # i token di una risposta su più righe contano una volta
+        # Una risposta su più righe conta una volta, la più completa. Gli agenti secondari aggiungono token, non tempo.
+        self.assertEqual(record.turns[0][1:4], [to_ms(iso(10, 3)), 3 * MINUTE, [112, 950, 15]])
+        self.assertEqual(record.turns[1][3], 0)
         self.assertEqual(record.title, "Verifica CAP")
         self.assertEqual(record.cwd, "/lavori/clienti/CAP")
 
@@ -731,7 +749,9 @@ class Adapters(unittest.TestCase):
             return {"timestamp": when, "type": "event_msg", "payload": payload}
 
         item = {"type": "UserMessage", "content": [{"type": "text", "text": "verifica"}]}
-        usage = {"last_token_usage": {"output_tokens": 9}}
+        usage = {"last_token_usage": {"input_tokens": 50, "cached_input_tokens": 40, "output_tokens": 9}, "total_token_usage": {"total_tokens": 59}}
+        ends = to_ms(iso(10, day=14)) // 1000
+        limits = {"primary": {"used_percent": 80.0, "window_minutes": 300, "resets_at": 1}, "secondary": {"used_percent": 12.0, "window_minutes": 10080, "resets_at": ends}}
         return [
             {
                 "timestamp": iso(10),
@@ -740,7 +760,9 @@ class Adapters(unittest.TestCase):
             },
             event(iso(10), {"type": "task_started", "turn_attribution": {"turn_trigger": trigger}}),
             event(iso(10), {"type": "item_completed", "item": item}),
-            event(iso(10, 4), {"type": "token_count", "info": usage}),
+            event(iso(10, 3), {"type": "token_count", "info": None, "rate_limits": {"primary": None, "secondary": None}}),
+            event(iso(10, 4), {"type": "token_count", "info": usage, "rate_limits": limits}),
+            event(iso(10, 4), {"type": "token_count", "info": usage, "rate_limits": limits}),
             event(iso(10, 5), {"type": "task_complete"}),
         ]
 
@@ -748,7 +770,9 @@ class Adapters(unittest.TestCase):
         path = self.write("rollout-a.jsonl", self.codex_lines())
         record = codex.read_file(path)[0]
         self.assertEqual(record.id, "cx1")
-        self.assertEqual(record.turns, [[to_ms(iso(10)), to_ms(iso(10, 5)), 5 * MINUTE, 9, 1, {"t": "verifica"}]])
+        self.assertEqual(record.turns, [[to_ms(iso(10)), to_ms(iso(10, 5)), 5 * MINUTE, [10, 40, 9], 1, {"t": "verifica"}]])
+        # Del piano conta la finestra più lunga, non quella di cinque ore.
+        self.assertEqual(record.to_dict()["limiti"], [[10080, 12.0, to_ms(iso(10, day=14)), to_ms(iso(10, 4))]])
         path = self.write("rollout-b.jsonl", self.codex_lines("codex_exec", "exec"))
         self.assertEqual(codex.read_file(path)[0].turns[0][4], 0)
 
@@ -763,14 +787,14 @@ class Adapters(unittest.TestCase):
             {"sessionId": "g1", "startTime": iso(10), "kind": "main"},
             {"id": "0", "timestamp": iso(9), "type": "user", "content": [{"text": "<session_context>"}]},
             {"id": "1", "timestamp": iso(10), "type": "user", "content": [{"text": "verifica"}]},
-            {"id": "2", "timestamp": iso(10, 3), "type": "gemini", "content": "ok", "tokens": {"output": 4}},
+            {"id": "2", "timestamp": iso(10, 3), "type": "gemini", "content": "ok", "tokens": {"input": 30, "cached": 20, "output": 3, "thoughts": 1}},
             {"$set": {"summary": "Verifica soletta"}},
         ]
         path = self.write("CAP/chats/session-x.jsonl", chat)
         (self.folder / "CAP" / ".project_root").write_text("/lavori/clienti/CAP", encoding="utf-8")
         record = gemini_cli.read_file(path)[0]
         self.assertEqual((record.id, record.cwd, record.title), ("g1", "/lavori/clienti/CAP", "Verifica soletta"))
-        self.assertEqual(record.turns, [[to_ms(iso(10)), to_ms(iso(10, 3)), 3 * MINUTE, 4, 1, {"t": "verifica"}]])
+        self.assertEqual(record.turns, [[to_ms(iso(10)), to_ms(iso(10, 3)), 3 * MINUTE, [10, 20, 4], 1, {"t": "verifica"}]])
         (self.folder / "CAP" / "logs.json").write_text('[{"sessionId":"altra"}]', encoding="utf-8")
         self.assertEqual(gemini_cli.read_file(path)[0].turns[0][4], 0)
 
@@ -799,10 +823,17 @@ class Adapters(unittest.TestCase):
                     "data": {"toolName": "create", "arguments": {"path": "/lavori/CAP/trave.md"}},
                 },
                 {"type": "assistant.message", "timestamp": iso(10, 3), "data": {"outputTokens": 5}},
+                closing(4, 100, 60),
+                closing(5, 150, 80),
+                closing(6, 10, 0),
             ]
 
+        def closing(minute, read, again):
+            usage = {"inputTokens": read, "cacheReadTokens": again, "outputTokens": 5}
+            return {"type": "session.shutdown", "timestamp": iso(10, minute), "data": {"modelMetrics": {"m": {"usage": usage}}}}
+
         record = copilot.read_file(self.write("cp1/events.jsonl", lines("You are Copilot.")))[0]
-        self.assertEqual((record.id, record.cwd, record.turns[0][2:5]), ("cp1", "/lavori/CAP", [3 * MINUTE, 5, 1]))
+        self.assertEqual((record.id, record.cwd, record.turns[0][2:5]), ("cp1", "/lavori/CAP", [3 * MINUTE, [80, 80, 5], 1]))
         self.assertEqual(record.turns[0][5]["f"], ["/lavori/CAP/trave.md"])
         script = copilot.read_file(self.write("cp2/events.jsonl", lines("You run in non-interactive mode.")))[0]
         self.assertEqual(script.turns[0][4], 0)
@@ -823,26 +854,31 @@ class Adapters(unittest.TestCase):
             "chats/q1.jsonl",
             [
                 line(0, "user", [{"text": "verifica"}], provenance="real_user"),
-                line(2, "assistant", [call], usageMetadata={"candidatesTokenCount": 6}),
+                line(2, "assistant", [call], usageMetadata={"promptTokenCount": 20, "cachedContentTokenCount": 15, "candidatesTokenCount": 4, "totalTokenCount": 26}),
             ],
         )
         record = qwen_code.read_file(path)[0]
-        self.assertEqual((record.id, record.cwd, record.turns[0][3:5]), ("q1", "/lavori/CAP", [6, 1]))
+        self.assertEqual((record.id, record.cwd, record.turns[0][3:5]), ("q1", "/lavori/CAP", [[5, 15, 6], 1]))
         self.assertEqual(record.turns[0][5]["f"], ["/lavori/CAP/trave.md"])
 
     def test_kimi(self):
         write = {"type": "tool.call", "name": "Write", "args": {"path": "/lavori/CAP/trave.md"}}
+        spent = {"inputOther": 11, "inputCacheCreation": 1, "inputCacheRead": 30, "output": 7}
         path = self.write(
             "gruppo/k1/agents/main/wire.jsonl",
             [
                 {"type": "turn.prompt", "time": at(10), "input": [{"type": "text", "text": "verifica"}], "origin": {"kind": "user"}},
                 {"type": "context.append_loop_event", "time": at(10, 2), "event": write},
+                {"type": "context.append_loop_event", "time": at(10, 2), "event": {"type": "step.end", "usage": spent}},
+                {"type": "usage.record", "time": at(10, 2), "usage": spent},
                 {"type": "turn.ended", "time": at(10, 3)},
             ],
         )
+        self.write("gruppo/k1/agents/cerca/wire.jsonl", [{"type": "context.append_loop_event", "time": at(10, 9), "event": {"usage": spent}}])
         (self.folder / "gruppo" / "k1" / "state.json").write_text('{"id":"k1","cwd":"/lavori/CAP"}', encoding="utf-8")
         record = kimi_code.read_file(path)[0]
         self.assertEqual((record.id, record.cwd, record.turns[0][2], record.turns[0][4]), ("k1", "/lavori/CAP", 3 * MINUTE, 1))
+        self.assertEqual(record.turns[0][3], [24, 60, 14])
         self.assertEqual(record.turns[0][5]["f"], ["/lavori/CAP/trave.md"])
 
     def test_opencode(self):
@@ -852,7 +888,11 @@ class Adapters(unittest.TestCase):
             database.execute("create table message (id, session_id, data)")
             database.execute("create table part (message_id, session_id, time_created, time_updated, data)")
             database.execute("insert into session values ('o1', '/lavori/CAP', 'Trave', null), ('o2', '/lavori/CAP', 'x', 'o1')")
+            database.execute("insert into session values ('o3', '/lavori/CAP', 'y', 'o2')")
             database.execute("insert into message values ('m1', 'o1', ?), ('m2', 'o1', ?)", ('{"role":"user"}', '{"role":"assistant"}'))
+            spent = {"type": "step-finish", "tokens": {"input": 10, "output": 5, "reasoning": 2, "cache": {"read": 40, "write": 3}}}
+            for owner in ("o1", "o2", "o3"):
+                database.execute("insert into part values ('m9', ?, ?, ?, ?)", (owner, at(10, 2), at(10, 2), json.dumps(spent)))
             parts = [
                 ("m1", at(10), at(10), {"type": "text", "text": "verifica"}),
                 ("m2", at(10, 1), at(10, 3), {"type": "patch", "files": ["/lavori/CAP/trave.md"]}),
@@ -862,6 +902,7 @@ class Adapters(unittest.TestCase):
         records = opencode.read_file(path)
         self.assertEqual([record.id for record in records], ["o1"])  # l'agente secondario non si conta due volte
         self.assertEqual((records[0].turns[0][2], records[0].turns[0][5]["f"]), (3 * MINUTE, ["/lavori/CAP/trave.md"]))
+        self.assertEqual(records[0].turns[0][3], [39, 120, 21])  # i suoi token sì, anche se ne avvia un altro
 
     def test_chat_exports(self):
         claude = [
@@ -894,6 +935,170 @@ class Adapters(unittest.TestCase):
             _chat_export.read_export(path)
 
 
+def busy(project, day, spent, hours=1, tool="Claude Code"):
+    """Una sessione di lavoro con i suoi token, di tante richieste quante ne servono per quelle ore."""
+    turns = []
+    count = round(hours * 6)
+    for index in range(count):
+        start = at(9, 0, day) + index * 10 * MINUTE
+        turns.append([start, start + 9 * MINUTE, 9 * MINUTE, [amount / count for amount in spent], 1, {}])
+    return work(project, *turns, tool=tool)
+
+
+class Plans(unittest.TestCase):
+    """Token, quote dell'abbonamento, limite del piano e previsioni."""
+
+    TODAY = date(2026, 11, 30)
+
+    def test_rereading_weighs_little_and_writing_a_lot(self):
+        days = days_of({"a": busy("CAP", 10, [0, 1_000_000, 0]), "b": busy("Sito", 11, [0, 0, 100_000])})
+        totals = tokens.totals([item for item in days if item.project == "CAP"])
+        self.assertEqual((round(totals["token"]), round(totals["token_scritti"])), (1_000_000, 0))
+        self.assertAlmostEqual(tokens.share_of(days, "CAP"), 100_000 / 600_000)
+
+    def test_subscription_is_shared_by_tokens(self):
+        sessions = {"a": busy("CAP", 10, [0, 0, 300]), "b": busy("Sito", 11, [0, 0, 100])}
+        settings = config(abbonamenti_mensili=200.0)
+        days = days_of(sessions, settings)
+        self.assertAlmostEqual(pricing.ai_share(days, settings, "CAP", None, None), 150.0)
+        self.assertEqual(tokens.shares(days, "CAP", date(2026, 11, 11)), {})
+
+    def test_work_without_tokens_is_estimated_from_its_hours(self):
+        chat = busy("Studio", 12, [0, 0, 0])
+        for turn in chat["turni"]:
+            turn[3] = 0
+        days = days_of({"a": busy("CAP", 10, [0, 0, 300]), "b": busy("Sito", 11, [0, 0, 100]), "c": chat})
+        self.assertAlmostEqual(tokens.share_of(days, "Studio"), 200 / 600, places=3)
+
+    def test_old_registers_keep_sharing_by_hours(self):
+        sessions = {"a": busy("CAP", 10, [0, 0, 300], hours=3), "b": busy("Sito", 11, [0, 0, 100])}
+        for session_record in sessions.values():
+            for turn in session_record["turni"]:
+                turn[3] = 900
+        days = days_of(sessions)
+        self.assertEqual(tokens.totals(days)["token"], 0)
+        self.assertAlmostEqual(tokens.share_of(days, "CAP"), 183 / 246, places=3)
+
+    def plan(self, percent=20.0):
+        ends = at(9, 0, 15)
+        return {"Claude Code": [[limits.WEEK, percent, ends, at(20, 0, 11)]]}
+
+    def test_share_of_the_weekly_limit(self):
+        sessions = {
+            "a": busy("CAP", 10, [0, 0, 300]),
+            "b": busy("Sito", 11, [0, 0, 100]),
+            "c": busy("Sito", 2, [0, 0, 1000]),  # la settimana prima: non c'entra con la lettura
+            "d": busy("Sito", 12, [0, 0, 1000]),  # dopo la lettura
+        }
+        known = tokens.capacity({"sessioni": sessions}, self.plan())
+        self.assertAlmostEqual(known["Claude Code"]["peso"], 400 * 5 / 0.2)
+        days = days_of(sessions)
+        self.assertAlmostEqual(tokens.limits_taken([item for item in days if item.project == "CAP"], known)["Claude Code"], 0.15)
+
+    def test_limit_needs_reliable_readings(self):
+        sessions = {"a": busy("CAP", 10, [0, 0, 300])}
+        self.assertEqual(tokens.capacity({"sessioni": sessions}, self.plan(1.0)), {})
+        sessions["a"]["turni"][0][3] = 50  # un turno senza il conto completo: la finestra non è misurabile
+        self.assertEqual(tokens.capacity({"sessioni": sessions}, self.plan()), {})
+
+    def test_copied_turns_are_counted_once(self):
+        sessions = {"a": busy("CAP", 10, [0, 0, 300])}
+        sessions["copia"] = json.loads(json.dumps(sessions["a"]))
+        self.assertAlmostEqual(tokens.capacity({"sessioni": sessions}, self.plan())["Claude Code"]["peso"], 7500)
+        self.assertEqual(round(tokens.totals(days_of(sessions))["token"]), 300)
+
+    def test_forecast_for_new_work(self):
+        sessions = {"a": busy("CAP", 10, [0, 900, 100], hours=2), "b": busy("Sito", 11, [0, 0, 100])}
+        days = days_of(sessions)
+        known = {"Claude Code": {"minuti": limits.WEEK, "peso": 2180.0}}
+        ahead = tokens.forecast(days, known, 10, today=self.TODAY)
+        self.assertEqual(ahead["commesse"], 2)
+        self.assertLess(ahead["token_minimo"], ahead["token"])
+        self.assertLess(ahead["token"], ahead["token_massimo"])
+        self.assertAlmostEqual(ahead["limiti"]["Claude Code"], 0.5 * 10 / (186 / 60))
+        self.assertGreater(ahead["quota_mese"], 1)
+        self.assertIsNone(tokens.forecast([], known, 10))
+
+    def test_started_job_is_forecast_at_its_own_pace(self):
+        days = days_of({"a": busy("CAP", 10, [0, 0, 4000], hours=4), "b": busy("Sito", 11, [0, 0, 10])})
+        ahead = tokens.forecast(days, {}, 2, "CAP", today=self.TODAY)
+        self.assertEqual((ahead["progetto"], ahead["token_minimo"], round(ahead["token"], -2)), ("CAP", None, 2000))
+        self.assertEqual(tokens.forecast(days, {}, 2, "Sito", today=self.TODAY)["progetto"], "")
+
+    def test_usual_month_needs_a_week_of_history(self):
+        days = days_of({"a": busy("CAP", 10, [0, 0, 73])})
+        self.assertIsNone(tokens.monthly_weight(days, date(2026, 11, 12)))
+        self.assertAlmostEqual(tokens.monthly_weight(days, date(2026, 11, 19)), 73 * 5 / 10 * 365 / 12, places=3)
+
+    def test_usage_command_is_understood(self):
+        now = datetime(2026, 12, 29, 15, 0)
+        page = "Current session: 12% used · resets 6pm (Europe/Rome)\nCurrent week (all models): 38% used · resets {}\nCurrent week (Fable): 4% used"
+        moments = {
+            "Dec 31 at 10am (Europe/Rome)": datetime(2026, 12, 31, 10),
+            "Dec 31, 7:59pm (Europe/Rome)": datetime(2026, 12, 31, 19, 59),
+            "Jan 2, 12am (Europe/Rome)": datetime(2027, 1, 2),
+            "4pm (Europe/Rome)": datetime(2026, 12, 29, 16),
+            "1am (Europe/Rome)": datetime(2026, 12, 30, 1),
+            "Jan 2, 2027 at 13:00": datetime(2027, 1, 2, 13),
+        }
+        for text, expected in moments.items():
+            minutes_long, percent, ends, read = limits.parse_usage(page.format(text), now)
+            self.assertEqual((minutes_long, percent, datetime.fromtimestamp(ends / 1000)), (limits.WEEK, 38.0, expected), text)
+            self.assertEqual(read, int(now.timestamp() * 1000))
+        for text in ("Estimated cost: $0.55", "Current week (all models): 38% used", "Current week: 38% used · resets Feb 31 at 1am"):
+            self.assertIsNone(limits.parse_usage(text, now), text)
+
+    def reading(self, *outputs, minutes=limits.ON_REQUEST, **changes):
+        """Esegue la lettura con un finto programma, che dà queste risposte."""
+        moment = int(time.time() * 1000)
+        store = {"sessioni": {"a": work("CAP", [moment - MINUTE, moment, MINUTE, 0, 1, {}])}}
+        answers = [mock.Mock(stdout=json.dumps(output).encode(), returncode=0) for output in outputs]
+        with mock.patch.object(analysis, "find_program", lambda name: name), mock.patch.object(limits.subprocess, "run", side_effect=answers) as run:
+            limits.refresh(store, config(**changes), minutes)
+        return run
+
+    def test_claude_is_asked_without_spending_tokens(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"GESTIONALE_HOME": folder}):
+            resets = datetime.now() + timedelta(days=2)
+            page = f"Current week (all models): 38% used · resets {resets:%b} {resets.day} at 10am"
+            self.assertEqual(self.reading(limiti=False).call_count, 0)
+            run = self.reading({"result": page, "usage": {"output_tokens": 0}})
+            self.assertIn("/usage", run.call_args.args[0])
+            self.assertIn("--safe-mode", run.call_args.args[0])
+            self.assertEqual(run.call_args.kwargs["env"][analysis.GUARD], "1")
+            self.assertEqual(limits.readings({"sessioni": {}})["Claude Code"][0][:2], [limits.WEEK, 38.0])
+            self.assertEqual(self.reading().call_count, 0)  # appena letto: non si richiede
+            self.assertEqual(analysis.spent()["token"], 0)
+
+    def test_claude_that_does_not_know_the_command_is_left_alone(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"GESTIONALE_HOME": folder}):
+            run = self.reading({"result": "", "is_error": True}, {"result": "What is /usage?", "usage": {"output_tokens": 40}})
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual(analysis.spent()["token"], 40)
+            self.assertEqual(self.reading(minutes=0).call_count, 0)
+
+    def test_one_reading_per_window(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"GESTIONALE_HOME": folder}):
+            week = at(9, 0, 15)
+            session_record = {**work("CAP", tool="Codex"), "limiti": [[10080, 10.0, week, at(9)], [10080, 30.0, week - 7 * 86_400_000, at(9, 0, 5)]]}
+            limits.save("Codex", [10079, 25.0, week + 2000, at(18)])
+            found = limits.readings({"sessioni": {"a": session_record}})["Codex"]
+            self.assertEqual([reading[1] for reading in found], [30.0, 25.0])
+
+    def test_desktop_app_tells_where_claude_is(self):
+        with tempfile.TemporaryDirectory() as folder:
+            program = Path(folder) / "claude-dell-app"
+            program.write_text("", encoding="utf-8")
+            environment = {"GESTIONALE_HOME": folder, analysis.CLAUDE_PATH: str(program)}
+            with mock.patch.dict(os.environ, environment), mock.patch.object(analysis.shutil, "which", return_value=None):
+                self.assertEqual((analysis.find_program("claude"), analysis.find_program("codex")), (str(program), ""))
+                analysis.remember_program()
+                del os.environ[analysis.CLAUDE_PATH]
+                self.assertEqual(analysis.find_program("claude"), str(program))  # dal lavoro pianificato
+                program.unlink()
+                self.assertEqual(analysis.find_program("claude"), "")
+
+
 class CommandLine(unittest.TestCase):
     """Giro completo dalla riga di comando, su una cartella utente finta."""
 
@@ -913,6 +1118,11 @@ class CommandLine(unittest.TestCase):
         )
         os.environ.pop("CLAUDE_CODE_REMOTE", None)
         os.environ.pop(analysis.GUARD, None)
+        os.environ.pop(analysis.CLAUDE_PATH, None)
+        # I test non devono mai avviare il programma vero.
+        reading = mock.patch.object(gestionale.limits, "refresh")
+        self.refresh = reading.start()
+        self.addCleanup(reading.stop)
         self.log = home / ".claude" / "projects" / "p" / "s1.jsonl"
         self.log.parent.mkdir(parents=True)
         lines = []
@@ -1254,6 +1464,87 @@ class CommandLine(unittest.TestCase):
             message = {"role": kind, "content": content}
             lines.append(json.dumps({"type": kind, "timestamp": stamp, "cwd": "/lavori/clienti/CAP", "message": message}))
         self.log.with_name("s2.jsonl").write_text("\n".join(lines), encoding="utf-8")
+
+    def add_tokens(self):
+        """Due ore di lavoro di ieri, con i token, e quanto del piano risultava usato."""
+        self.log.unlink()
+        moment = datetime.now(timezone.utc) - timedelta(days=1, hours=3)
+        for project, spent in (("CAP", 300), ("Sito", 100)):
+            lines = []
+            # Due richieste nello stesso istante sarebbero la stessa, ricopiata riprendendo una conversazione.
+            moment += timedelta(seconds=5)
+            for index in range(13):
+                for kind, seconds in (("user", 0), ("assistant", 500)):
+                    stamp = (moment + timedelta(minutes=10 * index, seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+                    usage = {"input_tokens": 0, "cache_read_input_tokens": 100_000, "output_tokens": spent * 100}
+                    message = {"id": f"{project}{index}", "role": kind, "content": "parte", **({"usage": usage} if kind == "assistant" else {})}
+                    lines.append(json.dumps({"type": kind, "timestamp": stamp, "cwd": f"/lavori/clienti/{project}", "message": message}))
+            self.log.with_name(f"{project}.jsonl").write_text("\n".join(lines), encoding="utf-8")
+        now = int(time.time() * 1000)
+        limits.save("Claude Code", [limits.WEEK, 40.0, now + 3 * 86_400_000, now])
+
+    def test_tokens_and_share_of_the_plan(self):
+        self.add_tokens()
+        self.assertIn("Nessun token registrato", self.run_command("token", "--mese", "2026-01"))
+        self.run_command("imposta", "abbonamenti_mensili", "100")
+        text = self.run_command("token")
+        self.assertEqual(self.refresh.call_count, 2)
+        self.assertRegex(text, r"CAP +1,7 M +390 k")
+        self.assertIn("Limite settimanale usato, Claude Code: 40%", text)
+        found = json.loads(self.run_command("token", "--json", "--fermo"))
+        self.assertEqual(self.refresh.call_count, 2)  # con --fermo non si chiede nulla
+        cap = found["progetti"][0]
+        share = (13 * (10_000 + 150_000)) / (13 * (10_000 + 150_000) + 13 * (10_000 + 50_000))
+        self.assertEqual((cap["progetto"], cap["quota"]), ("CAP", round(share, 4)))
+        self.assertAlmostEqual(cap["limiti"]["Claude Code"], 0.4 * share, places=3)
+        self.assertEqual(found["piani"][0]["usato"], 40.0)
+        self.run_command("commessa", "CAP", "--ore-previste", "10")
+        text = self.run_command("token", "cap")
+        self.assertIn("Di un limite settimanale, Claude Code: 29%", text)
+        self.assertIn("ore rimaste di quelle previste", text)
+        text = self.run_command("tokens", "--hours", "20")
+        self.assertIn("Previsione per 20 ore di lavoro", text)
+        self.assertIn("2 commesse", text)
+
+    def test_tokens_in_the_dashboard_and_never_for_the_client(self):
+        self.add_tokens()
+        self.run_command("imposta", "tariffa", "50")
+        self.run_command("aggiorna")
+        self.run_command("cruscotto")
+        data = self.dashboard()
+        self.assertEqual(data["piani"][0][:2], ["Limite settimanale usato, Claude Code", 40])
+        self.assertEqual(data["commesse"][0]["ia"]["limiti"][0][0], "Di un limite settimanale, Claude Code")
+        self.run_command("rendiconto", "CAP")
+        self.run_command("rendiconto", "CAP", "--interno")
+        pages = {"Token" in page for page in self.documents("rendiconto")}, {"Token dell" in page for page in self.documents("scheda")}
+        self.assertEqual(pages, ({False}, {True}))
+
+    def test_limit_copied_by_hand(self):
+        tomorrow = f"{datetime.now() + timedelta(days=1):%Y-%m-%dT%H:%M}"
+        self.run_command("aggiorna")
+        self.assertIn("quando riparte il limite", self.run_command("token", "--usato", "62", code=1))
+        self.assertIn("62% del limite settimanale", self.run_command("token", "--usato", "62", "--riparte", tomorrow))
+        self.assertIn("Claude Code: 62%", self.run_command("token"))
+        self.run_command("token", "--usato", "162", "--riparte", tomorrow, code=1)
+        self.run_command("token", "--usato", "62", "--riparte", "2020-01-01", code=1)
+        self.assertIn("non è fra", self.run_command("token", "--usato", "6", "--riparte", tomorrow, "--strumento", "Altro", code=1))
+
+    def test_old_register_is_read_again(self):
+        self.add_tokens()
+        self.run_command("aggiorna")
+        store = storage.load_sessions()
+        store["versione"] = 3
+        for session_record in store["sessioni"].values():
+            for turn in session_record["turni"]:
+                turn[3] = 5
+        store["sessioni"]["sparita"] = json.loads(json.dumps(next(iter(store["sessioni"].values()))).replace("CAP", "Vecchia"))
+        for turn in store["sessioni"]["sparita"]["turni"]:
+            turn[0] -= 90 * 86_400_000
+            turn[1] -= 90 * 86_400_000
+        storage.save_sessions(store)
+        found = json.loads(self.run_command("token", "--json"))["progetti"]
+        self.assertEqual([item["progetto"] for item in found], ["CAP", "Sito"])
+        self.assertIn("Vecchia", self.run_command("riepilogo"))
 
     ANSWER = json.dumps({"names": {"1": "Relazione"}, "facts": [{"text": 1, "type": "client", "value": "Impresa Verdi"}]})
 
