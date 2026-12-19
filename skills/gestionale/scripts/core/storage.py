@@ -28,6 +28,11 @@ DEFAULT_CONFIG = {
     "arrotonda_min": 15,
     "abbonamenti_mensili": 0.0,
     "addebita_ia": True,
+    # Costi del computer. Con prezzo e potenza a zero si contano solo le ore d'uso.
+    "pc_prezzo": 0.0,
+    "pc_ore_vita": 10_000,
+    "pc_watt": 0.0,
+    "prezzo_energia": 0.0,
     "regime": "nessuno",
     # Vuoto: IVA, nella lingua in uso.
     "nome_imposta": "",

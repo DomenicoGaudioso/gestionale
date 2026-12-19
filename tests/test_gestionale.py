@@ -122,6 +122,23 @@ class Presence(unittest.TestCase):
         self.assertEqual(minutes(days), 12)  # 2 per scrivere + 10 di presidio
         self.assertEqual(days[0].machine_ms / MINUTE, 50)
 
+    def test_the_computer_also_works_while_the_ai_is_alone(self):
+        events = [(at(10), HUMAN, "", 0)]
+        for minute in range(5, 65, 5):
+            events.append((at(10) + minute * MINUTE, ACTIVITY, "", 0))
+        day = days_of({"a": session("CAP", events)})[0]
+        self.assertEqual(day.pc_ms / MINUTE, 62)  # 2 per scrivere + 60 di lavoro dell'IA
+
+    def test_one_computer_shared_by_two_jobs_counts_once(self):
+        events = [(at(10), HUMAN, "", 0), (at(10, 30), ACTIVITY, "", 0)]
+        store = {"a": session("CAP", events), "b": session("Muro", [(at(10), HUMAN, "", 0), (at(10, 30), ACTIVITY, "", 1)], tool="Codex")}
+        days = days_of(store)
+        self.assertEqual(len(days), 2)
+        # 30 minuti dell'IA: un turno fermo oltre la pausa massima conta solo la parte attiva.
+        used = sum(day.pc_ms for day in days)
+        self.assertEqual(days[0].pc_ms, days[1].pc_ms)
+        self.assertEqual(used, days_of({"a": store["a"]})[0].pc_ms)
+
     def test_waiting_for_a_permission_is_not_machine_time(self):
         events = [(at(10), HUMAN, "", 0), (at(10, 1), ACTIVITY, "", 0), (at(13), ACTIVITY, "", 0)]
         turn = build_turns(events)[0]
@@ -1015,6 +1032,38 @@ class CommandLine(unittest.TestCase):
         summary = json.loads(self.run_command("riepilogo", "--json"))
         self.assertEqual(next(item for item in summary["progetti"] if item["progetto"] == "Muro")["da_fatturare"], 0)
         self.run_command("incasso", "Muro", "0", code=1)
+
+    def test_wear_and_electricity_are_own_costs(self):
+        self.run_command("imposta", "tariffa", "50")
+        self.job("Muro", (10,), "--prezzo", "1000")
+        for day in (18, 19, 20):
+            self.run_command("registra", "Muro", "10", "--data", f"{day}/11/2026", "--pc")
+        before = json.loads(self.run_command("prezzo", "Muro", "--json"))
+        output = self.run_command("pc", "Muro")
+        self.assertIn("30,0", output)
+        self.assertIn("`imposta pc_prezzo N`", output)
+        for key, value in (("pc_prezzo", "1800"), ("pc_watt", "150"), ("prezzo_energia", "0,30")):
+            self.run_command("imposta", key, value)
+        found = json.loads(self.run_command("pc", "Muro", "--json"))["progetti"][0]
+        # 30 ore su 10.000 di un computer da 1.800 euro, e 4,5 kWh
+        self.assertEqual((found["usura_pc"], found["energia_kwh"], found["costo_energia"], found["costo_pc"]), (5.4, 4.5, 1.35, 6.75))
+        after = json.loads(self.run_command("prezzo", "Muro", "--json"))
+        self.assertAlmostEqual(after["soglia_interna"] - before["soglia_interna"], 6.75, places=2)
+        self.assertAlmostEqual(before["resa_oraria"] - after["resa_oraria"], 6.75 / 40, places=4)
+        self.assertNotIn("Per contare tutti i costi", self.run_command("pc"))
+        self.run_command("rendiconto", "Muro", "--con-prezzi", "--con-ore")
+        document = next((self.home / "dati" / "documenti").glob("*.html")).read_text(encoding="utf-8")
+        self.assertNotIn("usura", document)
+        self.run_command("rendiconto", "Muro", "--interno")
+        internal = "".join(path.read_text(encoding="utf-8") for path in (self.home / "dati" / "documenti").glob("*.html"))
+        self.assertIn("Computer: usura ed energia", internal)
+
+    def test_no_cost_without_settings(self):
+        self.job("Muro", (10,))
+        costs = pricing.computer_costs([], config(pc_ore_vita=0, pc_prezzo=1000))
+        self.assertEqual(costs["costo_pc"], 0)
+        page = Path(self.run_command("cruscotto").split(": ", 1)[1].strip()).read_text(encoding="utf-8")
+        self.assertIn('"pc": null', page)
 
     def test_finished_jobs_teach_the_next_quote(self):
         self.run_command("imposta", "tariffa", "50")

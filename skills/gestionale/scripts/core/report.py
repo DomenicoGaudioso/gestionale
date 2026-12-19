@@ -340,6 +340,8 @@ def internal_summary(result: dict, advice: dict, config: dict) -> str:
         (t("Average time per request"), per_request),
         (t("Hours left out of the invoice"), number(result["ore_escluse"])),
         (t("Share of AI subscriptions"), amount(result["quota_ia"])),
+        (t("Computer use"), f"{number(result['ore_pc'], 1)} h"),
+        (t("Computer: wear and electricity"), amount(result["costo_pc"])),
         (t("Uncharged expenses"), amount(result["spese_non_addebitate"])),
     ]
     page = f"<section><h2>{escape(t('Internal data'))}</h2>{facts_list(facts)}</section>"

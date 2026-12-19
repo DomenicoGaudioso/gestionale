@@ -2,6 +2,16 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com) and versions follow [Semantic Versioning](https://semver.org).
 
+## [0.7.0] - 2026-12-19
+
+### Added
+- Computer costs: hours of use for each job, the AI working on its own included, with wear and electricity. `computer` shows them, the dashboard too. Set `pc_price`, `pc_life_hours`, `pc_watts` and `energy_price`.
+- `log --computer` counts the computer for hours worked without AI.
+- A logo, also shown by the tools that display one.
+
+### Changed
+- Internal threshold, yield and review take computer costs into account, once you set them.
+
 ## [0.6.0] - 2026-12-18
 
 ### Added
@@ -48,6 +58,7 @@ First public release.
 - Automatic analysis with proposals to confirm, daily greeting, periodic job run by the system.
 - Logs of GitHub Copilot CLI, Qwen Code, Kimi Code and OpenCode, besides Claude Code, Codex and Gemini CLI.
 
+[0.7.0]: https://github.com/DomenicoGaudioso/gestionale/releases/tag/v0.7.0
 [0.6.0]: https://github.com/DomenicoGaudioso/gestionale/releases/tag/v0.6.0
 [0.5.0]: https://github.com/DomenicoGaudioso/gestionale/releases/tag/v0.5.0
 [0.4.0]: https://github.com/DomenicoGaudioso/gestionale/tree/5186096f4e2710e929b913a507315c71fe4075e3

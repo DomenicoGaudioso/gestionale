@@ -62,6 +62,30 @@ def ai_share(days: list, config: dict, project: str, start: date | None, end: da
     return money(share)
 
 
+def computer_costs(days: list, config: dict) -> dict:
+    """Uso del computer nelle giornate date, e quanto è costato fra usura ed energia.
+
+    Usura: prezzo ÷ ore di vita previste, per ogni ora d'uso. Energia: potenza media × ore × prezzo al kWh.
+    """
+    used = sum(item.pc_ms for item in days) / hr.HOUR
+    life = config["pc_ore_vita"]
+    wear = config["pc_prezzo"] / life * used if life else 0.0
+    energy = config["pc_watt"] / 1000 * used
+    power = energy * config["prezzo_energia"]
+    return {
+        "ore_pc": used,
+        "usura_pc": money(wear),
+        "energia_kwh": round(energy, 2),
+        "costo_energia": money(power),
+        "costo_pc": money(wear + power),
+    }
+
+
+def own_costs(base: dict) -> float:
+    """Ciò che la commessa costa a te e che il cliente non vede come voce a parte."""
+    return base["quota_ia"] + base["costo_pc"] + base["spese_non_addebitate"]
+
+
 def _accrued(monthly: float, month: tuple) -> float:
     """Costo maturato: intero per i mesi chiusi, in proporzione ai giorni per quello in corso."""
     today = date.today()
@@ -130,6 +154,7 @@ def statement(days: list, entries: dict, config: dict, project: str, start: date
         "spese_non_addebitate": money(sum(entry["importo"] for entry in expenses if not entry["addebita"])),
         "quota_ia": ai_share(days, config, project, start, end),
         "quota_ia_addebitata": 0.0,
+        **computer_costs(selected, config),
         "prezzo_concordato": settings["prezzo"],
         "valore_prodotto": value["totale"],
         "prezzo_prodotto": 0.0,
@@ -205,9 +230,9 @@ def advice(days: list, entries: dict, config: dict, project: str) -> dict:
         both = money(by_product + base["ore_extra"] * rate)
     chosen = {BY_HOURS: by_hours, BY_PRODUCT: by_product, BOTH: both}[settings["criterio"]]
 
-    own_costs = base["quota_ia"] + base["spese_non_addebitate"]
+    own = own_costs(base)
     planned = max(base["ore_fatturabili"], settings["ore_previste"] or 0.0)
-    threshold = money(planned * rate + own_costs)
+    threshold = money(planned * rate + own)
     price = chosen
     if settings["criterio"] != BY_HOURS and settings["prezzo"] is not None:
         price = base["compenso"]
@@ -225,7 +250,7 @@ def advice(days: list, entries: dict, config: dict, project: str) -> dict:
         "da_chiedere": price,
         "spese_da_addebitare": base["totale_spese"],
         "soglia_interna": threshold,
-        "resa_oraria": (price - own_costs) / spent if price is not None and spent > 0 else None,
+        "resa_oraria": (price - own) / spent if price is not None and spent > 0 else None,
         "beneficio_annuo": card["beneficio_annuo"],
         "mesi_di_rientro": None,
         "valutazione": value,
@@ -282,7 +307,7 @@ def review(days: list, entries: dict, config: dict, project: str) -> dict:
     base = statement(days, entries, config, project, None, None)
     rate = settings["tariffa"]
     quoted = base["prezzo_prodotto"] if settings["criterio"] != BY_HOURS else 0.0
-    own = base["quota_ia"] + base["spese_non_addebitate"]
+    own = own_costs(base)
     closed = settings["stato"] == CLOSED
     received = received_total(entries, project)
     # A lavoro concluso l'incasso è definitivo. Se non è stato segnato, fa fede ciò che è stato fatturato.

@@ -1059,6 +1059,7 @@ def command_registra(options) -> None:
             "revisione": revision,
             "attivita": options.attivita or "",
             "nota": options.nota or "",
+            "pc": options.pc,
         }
         entries["ore"].append(entry)
         return entry
@@ -1254,6 +1255,56 @@ def command_incasso(options) -> None:
         print(t("Job closed. Actual yield: {amount} per hour.", amount=report.euro(result["resa_oraria"], workspace.config)))
     for text in pricing.review_texts(result):
         print(f"- {text}")
+
+
+def command_pc(options) -> None:
+    """Quanto è stato usato il computer, anche mentre l'IA lavorava da sola, e quanto è costato."""
+    workspace = Workspace(refresh=not options.fermo)
+    config = workspace.config
+    start, end = period_of(options)
+    days = hr.in_period(workspace.days, start, end)
+    wanted = workspace.resolve(options.commessa) if options.commessa else None
+    found = []
+    for name in sorted({item.project for item in days}):
+        owned = [item for item in days if item.project == name]
+        costs = pricing.computer_costs(owned, config)
+        if (wanted and name != wanted) or costs["ore_pc"] < 0.005:
+            continue
+        present = sum(item.ms + (item.manual_ms if item.pc_ms else 0.0) for item in owned) / hr.HOUR
+        found.append({"progetto": name, **costs, "ore_pc_ia_sola": max(0.0, costs["ore_pc"] - present)})
+    found.sort(key=lambda item: -item["ore_pc"])
+    ever = pricing.computer_costs(workspace.days, config)["ore_pc"]
+    if options.json:
+        print_json({"dal": start, "al": end, "progetti": found, "ore_totali": ever, "ore_vita": config["pc_ore_vita"]})
+        return
+    if not found:
+        print(t("No hours recorded in this period."))
+        return
+    rows = [
+        [
+            terms.show(item["progetto"]),
+            number(item["ore_pc"], 1),
+            number(item["ore_pc_ia_sola"], 1),
+            number(item["usura_pc"]),
+            number(item["energia_kwh"], 1),
+            number(item["costo_energia"]),
+            number(item["costo_pc"]),
+        ]
+        for item in found
+    ]
+    if len(found) > 1:
+        total = {key: sum(item[key] for item in found) for key in found[0] if key != "progetto"}
+        keys = (("ore_pc", 1), ("ore_pc_ia_sola", 1), ("usura_pc", 2), ("energia_kwh", 1), ("costo_energia", 2), ("costo_pc", 2))
+        rows.append([t("Total"), *(number(total[key], digits) for key, digits in keys)])
+    headers = [t("Job"), t("Computer hours"), t("AI alone"), t("Wear"), "kWh", t("Electricity"), t("Cost")]
+    print_table(headers, rows, right=(1, 2, 3, 4, 5, 6))
+    if config["pc_ore_vita"]:
+        share = number(ever / config["pc_ore_vita"] * 100, 1)
+        print(t("\nUse recorded so far: {hours} hours, {percent}% of the {life} expected.", hours=number(ever, 0), percent=share, life=number(config["pc_ore_vita"], 0)))
+    if not config["pc_prezzo"] or not (config["pc_watt"] and config["prezzo_energia"]):
+        missing = [name for name in ("pc_prezzo", "pc_watt", "prezzo_energia") if not config[name]]
+        commands = ", ".join(terms.command(f"imposta {name} N") for name in missing)
+        print(t("To count every cost: {list}.", list=commands))
 
 
 def command_prezzo(options) -> None:
@@ -1672,6 +1723,11 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--json", action="store_true")
     with_period(sub)
 
+    sub = add("pc", command_pc, t("How much the computer was used, with wear and electricity"))
+    sub.add_argument("commessa", nargs="?")
+    sub.add_argument("--json", action="store_true")
+    with_period(sub)
+
     sub = add("giornate", command_giornate, t("Hours day by day"))
     sub.add_argument("--commessa")
     with_period(sub)
@@ -1694,6 +1750,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--attivita")
     sub.add_argument("--nota")
     sub.add_argument("--tipo", choices=hr.KINDS)
+    sub.add_argument("--pc", action="store_true", help=t("the computer was in use: count its wear and electricity"))
 
     sub = add("spesa", command_spesa, t("Add an expense"))
     sub.add_argument("commessa")

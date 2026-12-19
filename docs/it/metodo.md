@@ -54,8 +54,8 @@ Le spese da addebitare si aggiungono sempre a parte. Con `prodotto` le ore extra
 
 Servono a te, non al cliente.
 
-- **Soglia interna** = il maggiore fra ore fatturabili e ore previste × tariffa, più quota abbonamenti e spese a tuo carico. Sotto questa cifra il lavoro rende meno della tua tariffa.
-- **Resa per ora** = (compenso − quota abbonamenti − spese a tuo carico) ÷ ore. Usa il maggiore fra ore lavorate e ore previste.
+- **Soglia interna** = il maggiore fra ore fatturabili e ore previste × tariffa, più quota abbonamenti, costi del computer e spese a tuo carico. Sotto questa cifra il lavoro rende meno della tua tariffa.
+- **Resa per ora** = (compenso − quota abbonamenti − costi del computer − spese a tuo carico) ÷ ore. Usa il maggiore fra ore lavorate e ore previste.
 - **Rientro per il cliente**, se conosci il beneficio annuo = compenso ÷ beneficio di un mese. È un argomento a sostegno del prezzo.
 
 ## Preventivo e consuntivo
@@ -98,6 +98,19 @@ Le **ore fatturabili** sono arrotondate al quarto d'ora più vicino per giornata
 ## Quota degli abbonamenti
 
 Il costo mensile si divide fra tutte le commesse, interne comprese, in proporzione alle ore passate con l'IA in quel mese. Per il mese in corso si conta solo la parte maturata.
+
+## Costi del computer
+
+- **Ore d'uso**: il tempo in cui eri al lavoro con l'IA, più quello in cui l'IA lavorava da sola. Due attività insieme se lo dividono: un'ora resta un'ora. Le ore aggiunte con `registra` contano solo con `--pc`.
+- **Usura** = prezzo ÷ ore di vita previste × ore d'uso.
+- **Energia** = potenza media ÷ 1000 × ore d'uso × prezzo al kWh.
+
+Esempio: un computer da 1.800 € previsto per 10.000 ore costa 0,18 € all'ora di usura. Con 150 W e 0,30 €/kWh se ne aggiungono 0,045. Per 40 ore d'uso fanno 9 €.
+
+- La potenza media cambia molto: in genere poche decine di watt per un portatile, 100–200 per un fisso, di più se la scheda grafica lavora, per esempio con modelli IA in locale. Un misuratore da presa dà il valore vero.
+- Sono costi tuoi: entrano in soglia interna, resa e consuntivo, mai nei documenti per il cliente.
+- L'uso registrato parte dai primi registri raccolti: il tempo passato al computer senza IA non c'è.
+- Prezzo e potenza valgono per tutte le commesse, anche passate: se cambi computer, si ricalcolano tutte con i valori nuovi.
 
 ## Avvisi del cruscotto
 

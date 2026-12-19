@@ -1,3 +1,5 @@
+<img src="assets/logo.svg" alt="" width="96" height="96">
+
 # Gestionale
 
 [English](README.md) | **Italiano**
@@ -105,6 +107,19 @@ Quando una commessa va oltre, il gestionale ti dice quale delle due cose è succ
 - **Budget sforato**: le ore in più vengono da revisioni, extra e correzioni che nel preventivo non c'erano.
 
 Ti avvisa all'80% delle ore, quando c'è ancora tempo per parlarne con il cliente. Se l'importo si conosce solo alla fine, segni l'incasso e vedi quanto ha reso davvero. Dopo due commesse finite ti dice anche di quanto correggere le stime. Basta chiedere: «ho sforato o avevo sbagliato il preventivo?».
+
+## Anche il computer è un costo
+
+Un computer non è eterno e consuma corrente, anche mentre l'IA lavora da sola. Il gestionale conta le ore d'uso per ogni commessa e, se gli dai prezzo, potenza e costo dell'energia, ne ricava usura e corrente:
+
+```text
+imposta pc_prezzo 1800        # quanto lo hai pagato
+imposta pc_watt 150           # potenza media mentre lavori
+imposta prezzo_energia 0,30   # €/kWh, dalla bolletta
+pc --mese                     # ore, usura ed energia per commessa
+```
+
+Questi costi abbassano la resa e alzano la soglia sotto cui il lavoro non conviene. Li vedi solo tu: nei documenti per il cliente non compaiono.
 
 ## Con quali strumenti
 

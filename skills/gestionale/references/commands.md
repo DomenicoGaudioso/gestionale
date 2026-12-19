@@ -83,6 +83,7 @@ With the `hours` basis the statement starts the day after the last invoice and a
 |---|---|
 | `dashboard [--open] [--output FILE]` | page with every job, day by day |
 | `summary [--job J] [period] [--json]` | hours, expenses and amounts by job |
+| `computer [J] [period] [--json]` | hours of computer use, wear and electricity by job |
 | `days [--job J] [period]` | hours day by day, with the activity |
 | `sessions [--job J] [--no-job] [period]` | collected sessions, with their code |
 | `entries [--job J]` | hours, expenses, revisions, invoices and payments added by hand, with their number |
@@ -93,7 +94,7 @@ With the `hours` basis the statement starts the day after the last invoice and a
 | Command | Effect |
 |---|---|
 | `update` | collect new sessions |
-| `log J HOURS [--date D] [--activity A] [--note T] [--type TYPE]` | hours worked without AI |
+| `log J HOURS [--date D] [--activity A] [--note T] [--type TYPE] [--computer]` | hours worked without AI; `--computer` if the computer was in use |
 | `expense J AMOUNT DESCRIPTION [--date D] [--not-charged]` | job expense |
 | `assign CODE... [--job J] [--activity A] [--type TYPE]` | move whole sessions, or change their activity and type |
 | `revision J [--note T] [--date D]` | open a revision round |
@@ -156,6 +157,10 @@ Types: `work`, `revision`, `extra` (outside the deliverables), `fix` and `not bi
 | `currency` | € | symbol or code: `$`, `£`, `CHF`, `R$` |
 | `monthly_subscriptions` | 0 | total monthly cost of the AI tools |
 | `charge_ai` | yes | with the `hours` basis adds the share of the subscriptions |
+| `pc_price` | 0 | price of the computer, without tax if you deduct it |
+| `pc_life_hours` | 10000 | hours of use after which you expect to replace it: about 5 years full time |
+| `pc_watts` | 0 | average power drawn while you work, screens included |
+| `energy_price` | 0 | cost per kWh, from your bill |
 | `max_break_min` | 15 | longest break that still counts as work |
 | `max_watch_min` | 10 | minutes per request in which you are following the AI |
 | `margin_min` | 2 | minutes to write the first request and read the last answer |

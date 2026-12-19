@@ -83,6 +83,7 @@ Con il criterio `ore` il rendiconto parte dal giorno dopo l'ultima fattura e acc
 |---|---|
 | `cruscotto [--apri] [--uscita FILE]` | pagina con ogni commessa, giorno per giorno |
 | `riepilogo [--commessa C] [periodo] [--json]` | ore, spese e importi per commessa |
+| `pc [C] [periodo] [--json]` | ore d'uso del computer, usura ed energia per commessa |
 | `giornate [--commessa C] [periodo]` | ore giorno per giorno, con l'attività |
 | `sessioni [--commessa C] [--senza-commessa] [periodo]` | sessioni raccolte, con il codice |
 | `voci [--commessa C]` | ore, spese, revisioni, fatture e incassi inseriti a mano, con il numero |
@@ -93,7 +94,7 @@ Con il criterio `ore` il rendiconto parte dal giorno dopo l'ultima fattura e acc
 | Comando | Effetto |
 |---|---|
 | `aggiorna` | raccoglie le sessioni nuove |
-| `registra C ORE [--data D] [--attivita A] [--nota T] [--tipo TIPO]` | ore svolte senza IA |
+| `registra C ORE [--data D] [--attivita A] [--nota T] [--tipo TIPO] [--pc]` | ore svolte senza IA; `--pc` se il computer era in uso |
 | `spesa C IMPORTO DESCRIZIONE [--data D] [--non-addebitare]` | spesa di commessa |
 | `assegna CODICE... [--commessa C] [--attivita A] [--tipo TIPO]` | sposta sessioni intere, o ne cambia attività e tipo |
 | `revisione C [--nota T] [--data D]` | apre un giro di revisione |
@@ -155,6 +156,10 @@ Tipi: `lavoro`, `revisione`, `extra` (fuori dalle consegne), `correzione` e `non
 | `tariffa` | 0 | €/ora |
 | `abbonamenti_mensili` | 0 | costo totale al mese degli strumenti IA |
 | `addebita_ia` | sì | con il criterio `ore` aggiunge la quota abbonamenti |
+| `pc_prezzo` | 0 | prezzo del computer, senza IVA se la detrai |
+| `pc_ore_vita` | 10000 | ore d'uso dopo cui prevedi di cambiarlo: circa 5 anni a tempo pieno |
+| `pc_watt` | 0 | potenza media assorbita mentre lavori, monitor compresi |
+| `prezzo_energia` | 0 | costo al kWh, dalla bolletta |
 | `pausa_max_min` | 15 | pausa più lunga che conta ancora come lavoro |
 | `presidio_max_min` | 10 | minuti per richiesta in cui stai seguendo l'IA |
 | `margine_min` | 2 | minuti per scrivere la prima richiesta e leggere l'ultima risposta |

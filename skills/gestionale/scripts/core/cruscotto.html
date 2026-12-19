@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>{{Job dashboard}}</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='116' fill='%230f5c6e'/%3E%3Cpath d='M354.6 153.9A142 142 0 1 0 398 256H256' fill='none' stroke='%23fff' stroke-width='52' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M256 256V188' fill='none' stroke='%23f2b134' stroke-width='52' stroke-linecap='round'/%3E%3C/svg%3E">
 <style>
 :root {
   color-scheme: light dark;
@@ -174,6 +175,7 @@ svg.icon { width: 16px; height: 16px; flex: none; }
     </div>
     <ul id="list"></ul>
     <p class="loose" id="loose" hidden></p>
+    <p class="loose" id="computer" hidden></p>
   </nav>
   <article class="sheet" id="sheet" aria-live="polite"></article>
 </main>
@@ -265,6 +267,9 @@ function drawList() {
   }));
   const loose = document.getElementById("loose");
   loose.hidden = data.senza_commessa < 0.05;
+  const computer = document.getElementById("computer");
+  computer.hidden = !data.pc;
+  if (data.pc) computer.textContent = t("Computer: {hours} of use recorded, {percent}% of its expected life", { hours: hours(data.pc.ore), percent: decimal.format(data.pc.ore / data.pc.vita * 100) });
   loose.textContent = t("{hours} without a job: ask the assistant to assign them.", { hours: hours(data.senza_commessa) });
 }
 
@@ -353,6 +358,10 @@ function ledger(item) {
     add(t("To invoice"), money(item.da_fatturare), true);
     if (budget.definitivo && budget.resa_oraria !== null) add(t("Actual yield per hour"), money(budget.resa_oraria));
     else if (item.resa !== null && item.criterio !== "ore") add(t("Yield per hour worked"), money(item.resa));
+  }
+  if (state.amounts && item.ore_pc > 0.05) {
+    add(t("Computer use"), hours(item.ore_pc));
+    if (item.costo_pc) add(t("Computer: wear and electricity"), money(item.costo_pc));
   }
   if (budget.ore_limite && (budget.ore_previste || state.amounts)) {
     add(budget.ore_previste ? t("Hours used of those planned") : budget.ore_coperte ? t("Hours used of those the price covers") : t("Hours used of those the income covers"),

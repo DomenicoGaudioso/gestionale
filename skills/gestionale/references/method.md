@@ -54,8 +54,8 @@ Expenses to charge are always added separately. With `product` extra hours are n
 
 They are for you, not for the client.
 
-- **Internal threshold** = the larger of billable and planned hours × rate, plus share of subscriptions and expenses at your own cost. Below it the job yields less than your rate.
-- **Yield per hour** = (fee − share of subscriptions − expenses at your own cost) ÷ hours. It uses the larger of hours worked and planned.
+- **Internal threshold** = the larger of billable and planned hours × rate, plus share of subscriptions, computer costs and expenses at your own cost. Below it the job yields less than your rate.
+- **Yield per hour** = (fee − share of subscriptions − computer costs − expenses at your own cost) ÷ hours. It uses the larger of hours worked and planned.
 - **Payback for the client**, if you know the yearly benefit = fee ÷ benefit of one month. It supports the price.
 
 ## Quote and actual work
@@ -98,6 +98,19 @@ It is a cautious estimate: work done without AI must be added with `log`.
 ## Share of the subscriptions
 
 The monthly cost is split between all jobs, internal ones included, in proportion to the hours spent with AI in that month. For the current month only the part already accrued counts.
+
+## Computer costs
+
+- **Hours of use**: the time you were working with the AI, plus the time the AI worked on its own. Two activities at once share it: an hour stays an hour. Hours added with `log` count only with `--computer`.
+- **Wear** = price ÷ expected life in hours × hours of use.
+- **Electricity** = average power ÷ 1000 × hours of use × price per kWh.
+
+Example: a computer bought for 1,800 and expected to last 10,000 hours costs 0.18 an hour in wear. With 150 W and 0.30 per kWh electricity adds 0.045. For 40 hours of use that makes 9.
+
+- Average power varies a lot: usually a few tens of watts for a laptop, 100–200 for a desktop, more when the graphics card is busy, for instance with AI models run locally. A plug-in meter gives the real figure.
+- They are your own costs: they go into internal threshold, yield and review, never into documents for the client.
+- Recorded use starts from the first logs collected: time at the computer without AI is not there.
+- Price and power apply to every job, past ones included: if you change computer, all are recalculated with the new values.
 
 ## Dashboard alerts
 

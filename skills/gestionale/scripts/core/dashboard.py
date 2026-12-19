@@ -155,6 +155,7 @@ def _summary(project: str, days: list, store: dict, entries: dict, config: dict,
             price = base["compenso"]
     budget = pricing.review(days, entries, config, project)
     budget["frasi"] = pricing.review_texts(budget)
+    costs = pricing.computer_costs(owned, config)
     active_days = [day for day, amount in per_day.items() if amount > 0]
     summary = {
         "nome": project,
@@ -179,6 +180,8 @@ def _summary(project: str, days: list, store: dict, entries: dict, config: dict,
         "da_fatturare": pending["da_fatturare"],
         "spese": pricing.money(sum(entry["importo"] for entry in entries["spese"] if entry["progetto"] == project)),
         "resa": advice["resa_oraria"],
+        "ore_pc": round(costs["ore_pc"], 2),
+        "costo_pc": costs["costo_pc"],
         "tariffa": settings["tariffa"],
         "revisioni_fatte": len(revisions),
         "revisioni_incluse": settings["revisioni_incluse"],
@@ -216,6 +219,7 @@ def build_data(names: list, days: list, store: dict, entries: dict, config: dict
 
     projects.sort(key=order)
     unassigned = sum(item.total_ms for item in days if item.project == UNASSIGNED) / hr.HOUR
+    used = sum(item.pc_ms for item in days) / hr.HOUR
     return {
         "aggiornato": show_moment(datetime.now()),
         "oggi": today.isoformat(),
@@ -223,6 +227,7 @@ def build_data(names: list, days: list, store: dict, entries: dict, config: dict
         "valuta": config["valuta"],
         "formato_valuta": report.euro(8, config).replace(report.number(8), "{n}"),
         "senza_commessa": round(unassigned, 2),
+        "pc": {"ore": round(used, 1), "vita": config["pc_ore_vita"]} if config["pc_prezzo"] and config["pc_ore_vita"] else None,
         "proposte": [
             {"id": item["id"], "commessa": item["commessa"], "testo": analysis.describe_proposal(item, config["valuta"]), "perche": item["perche"]}
             for item in analysis.open_proposals(entries, config)

@@ -1,6 +1,6 @@
 {
   "name": "gestionale",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Job tracking that fills itself in while you work with AI: activities, hours, value, deadlines, quotes and statements with your logo, in any language. Il gestionale delle commesse che si compila da solo.",
   "author": {
     "name": "Domenico Gaudioso",
@@ -27,7 +27,10 @@
     "shortDescription": "Job tracking that fills itself in",
     "longDescription": "Recognises jobs and activities from your AI work sessions, counts the hours, proposes clients, deadlines and revisions to confirm, prepares quotes and statements with your logo and keeps a dashboard up to date. In English, Italian, Spanish, French, German, Portuguese, or any language you add.",
     "developerName": "Domenico Gaudioso",
-    "category": "Productivity"
+    "category": "Productivity",
+    "brandColor": "#0f5c6e",
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/logo.png"
   },
   "hooks": "./hooks/codex.json"
 }

@@ -4,6 +4,8 @@ Regole, in breve:
 - conta la presenza della persona, non il tempo in cui l'IA lavora da sola;
 - le pause più lunghe di `pausa_max_min` non contano;
 - due attività in parallelo si dividono il tempo: un'ora resta un'ora.
+
+Le ore del computer si contano a parte: lì vale anche il tempo in cui l'IA lavora da sola.
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ class Day:
     ms: float = 0.0
     manual_ms: float = 0.0
     machine_ms: float = 0.0
+    pc_ms: float = 0.0
     prompts: int = 0
     sessions: set = field(default_factory=set)
     notes: list = field(default_factory=list)
@@ -165,6 +168,7 @@ def build_days(store: dict, entries: dict, config: dict) -> list:
     """Tutte le giornate, già divise per commessa e tipo di attività."""
     days = {}
     intervals = defaultdict(list)
+    computer = defaultdict(list)
     watch = config["presidio_max_min"] * MINUTE
     seen = set()
 
@@ -190,8 +194,11 @@ def build_days(store: dict, entries: dict, config: dict) -> list:
             continue
         for start, end, turn_start in attention_intervals(turns, config):
             intervals[owners[turn_start]].append([start, end])
+            computer[owners[turn_start][:3]].append([start, end])
         for start, _end, active, _tokens, human, *_hints in turns:
             *key, activity = owners[start]
+            if active > 0:
+                computer[tuple(key)].append([start, start + active])
             record = get(local_day(start), tuple(key))
             record.sessions.add(session_id)
             record.prompts += 1 if human else 0
@@ -203,10 +210,16 @@ def build_days(store: dict, entries: dict, config: dict) -> list:
         record.ms += amount
         record.add_activity(activity, ms=amount)
 
+    # Un computer solo: se due attività lo usano insieme, un'ora resta un'ora anche per lui.
+    for (day, key), amount in _share(computer).items():
+        get(day, key).pc_ms += amount
+
     for entry in entries["ore"]:
         day = date.fromisoformat(entry["data"])
         record = get(day, (entry["progetto"], entry["tipo"], entry.get("revisione") or 0))
         record.manual_ms += entry["ore"] * HOUR
+        if entry.get("pc"):
+            record.pc_ms += entry["ore"] * HOUR
         record.add_activity(entry.get("attivita") or entry.get("nota") or GENERIC, ms=entry["ore"] * HOUR)
         if entry.get("nota"):
             record.notes.append(entry["nota"])

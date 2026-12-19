@@ -1,3 +1,5 @@
+<img src="assets/logo.svg" alt="" width="96" height="96">
+
 # Gestionale
 
 **English** | [Italiano](README.it.md)
@@ -105,6 +107,19 @@ When a job goes over, Gestionale tells you which of the two happened:
 - **Over budget**: the hours in excess come from revisions, extras and fixes that were not in the quote.
 
 It warns you at 80% of the hours, while there is still time to talk to the client. If the amount is known only at the end, record the payment and see what the job really yielded. After two finished jobs it also tells you how much to correct your estimates. Just ask: "did I go over, or was my quote wrong?".
+
+## The computer is a cost too
+
+A computer does not last forever and uses electricity, even while the AI works on its own. Gestionale counts the hours of use for each job and, given the price, the power and the cost of electricity, works out wear and energy:
+
+```text
+set pc_price 1800        # what you paid for it
+set pc_watts 150         # average power while you work
+set energy_price 0.30    # per kWh, from your bill
+computer --month         # hours, wear and electricity by job
+```
+
+These costs lower the yield and raise the threshold below which the job is not worth it. Only you see them: they do not appear in documents for the client.
 
 ## With which tools
 
