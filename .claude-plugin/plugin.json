@@ -10,7 +10,7 @@
   "homepage": "https://github.com/DomenicoGaudioso/gestionale",
   "repository": "https://github.com/DomenicoGaudioso/gestionale",
   "license": "MIT",
-  "icon": "./assets/logo.png",
+  "icon": "./.claude-plugin/icon.png",
   "keywords": [
     "job-tracking",
     "timesheet",

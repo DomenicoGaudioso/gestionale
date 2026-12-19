@@ -1575,6 +1575,14 @@ class Branding(unittest.TestCase):
 
 
 class Package(unittest.TestCase):
+    def test_listing_icon_is_a_square_png(self):
+        manifest = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+        content = (ROOT / manifest["icon"]).read_bytes()
+        self.assertEqual(content[:8], b"\x89PNG\r\n\x1a\n")
+        width, height = int.from_bytes(content[16:20], "big"), int.from_bytes(content[20:24], "big")
+        self.assertEqual(width, height)
+        self.assertGreaterEqual(width, 512)
+
     def test_versions_match(self):
         versions = {gestionale.__version__}
         for name in (".claude-plugin/plugin.json", ".codex-plugin/plugin.json", "gemini-extension.json"):
